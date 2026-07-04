@@ -1,0 +1,339 @@
+const assert = require("node:assert/strict");
+const core = require("../core.js");
+
+const videoPayload = {
+  data: {
+    list: [
+      {
+        video_id: "7123456789012345678",
+        video_name: "成交视频",
+        video_img: "https://p3-sign.douyinpic.com/video-cover.jpeg?x-expires=1"
+      }
+    ]
+  }
+};
+
+const graphicPayloadWithUrl = {
+  data: {
+    list: [
+      {
+        item_id: "7388888888888888888",
+        content_type: "图文",
+        title: "夏日穿搭图文",
+        share_url: "https://www.douyin.com/note/7388888888888888888?previous_page=app_code_link",
+        cover_url: "https://p3-sign.douyinpic.com/graphic-cover.jpeg?x-expires=1"
+      }
+    ]
+  }
+};
+
+const graphicPayloadWithExplicitVideoUrl = {
+  data: {
+    list: [
+      {
+        item_id: "7355555555555555555",
+        content_type: "图文",
+        title: "图文榜里的视频承载作品",
+        share_url: "https://www.douyin.com/video/7355555555555555555",
+        cover_url: "https://p3-sign.douyinpic.com/graphic-video-cover.jpeg?x-expires=1"
+      }
+    ]
+  }
+};
+
+const graphicPayloadWithIdOnly = {
+  data: {
+    list: [
+      {
+        article_id: "7399999999999999999",
+        item_type: "image_text",
+        item_title: "只有ID的图文",
+        image_url: "https://p3-sign.douyinpic.com/id-only.jpeg"
+      }
+    ]
+  }
+};
+
+const graphicPayloadWithStrongVideoSignal = {
+  data: {
+    list: [
+      {
+        content_type: "图文",
+        video_id: "7366666666666666666",
+        duration: 23000,
+        item_title: "图文榜强视频信号",
+        video_cover: "https://p3-sign.douyinpic.com/strong-video.jpeg"
+      }
+    ]
+  }
+};
+
+const graphicPayloadWithAwemeId = {
+  data: {
+    list: [
+      {
+        aweme_id: "7311111111111111111",
+        content_type: "图文",
+        item_title: "带 aweme_id 的图文",
+        cover_url: "https://p3-sign.douyinpic.com/aweme-graphic.jpeg",
+        music_url: "https://lf26-music-east.douyinstatic.com/obj/ies-music-hj/7633424670670293818.mp3"
+      }
+    ]
+  }
+};
+
+const duplicateTitleGraphicPayload = {
+  data: {
+    list: [
+      {
+        item_id: "7377777777777777771",
+        content_type: "图文",
+        title: "#重复标题",
+        share_url: "https://www.douyin.com/note/7377777777777777771",
+        cover_url: "https://p3-sign.douyinpic.com/dup-one.jpeg"
+      },
+      {
+        item_id: "7377777777777777772",
+        content_type: "图文",
+        title: "#重复标题",
+        share_url: "https://www.douyin.com/video/7377777777777777772",
+        cover_url: "https://p3-sign.douyinpic.com/dup-two.jpeg"
+      }
+    ]
+  }
+};
+
+const nestedGraphicPayload = {
+  data: {
+    list: [
+      {
+        rank: 1,
+        content_info: {
+          content_type: "image_text",
+          aweme_info: {
+            aweme_id: "7322222222222222222",
+            share_url: "https://www.douyin.com/note/7322222222222222222",
+            desc: "嵌套图文内容"
+          },
+          item_base_info: {
+            title: "嵌套图文标题",
+            cover: {
+              url_list: [
+                "https://p3-sign.douyinpic.com/nested-graphic.webp?x-expires=1"
+              ]
+            }
+          }
+        }
+      }
+    ]
+  }
+};
+
+const realShapeGraphicPayload = {
+  data: {
+    rank_list: [
+      {
+        rank: 1,
+        content_info: {
+          item_type: "photo",
+          item_base_info: {
+            item_id: "7344444444444444444",
+            item_title: "#玛朵缇狸红野樱 不愧是男神收割机",
+            item_cover: "https://p3-sign.douyinpic.com/real-shape-cover.jpeg?x-expires=1"
+          },
+          statistics_info: {
+            pay_amt: "100000"
+          }
+        },
+        product_info: {
+          title: "关联商品"
+        }
+      }
+    ]
+  }
+};
+
+{
+  const records = core.extractRecordsFromResponse(
+    "/compass_api/shop/video/video_rank/bring_good_flow_hot_v2",
+    videoPayload
+  );
+
+  assert.equal(records.length, 1);
+  assert.equal(records[0].kind, "video");
+  assert.equal(records[0].targetUrl, "https://www.douyin.com/video/7123456789012345678");
+}
+
+{
+  const records = core.extractRecordsFromResponse(
+    "/compass_api/shop/product/product_rank/image_text_bring_good",
+    graphicPayloadWithUrl
+  );
+
+  assert.equal(records.length, 1);
+  assert.equal(records[0].kind, "graphic");
+  assert.equal(records[0].targetUrl, "https://www.douyin.com/note/7388888888888888888?previous_page=app_code_link");
+  assert.deepEqual(records[0].candidateUrls, ["https://www.douyin.com/note/7388888888888888888?previous_page=app_code_link"]);
+  assert.equal(records[0].targetDecision && records[0].targetDecision.reason, "explicit_note_url");
+  assert.deepEqual(records[0].imageKeys, ["https://p3-sign.douyinpic.com/graphic-cover.jpeg"]);
+}
+
+{
+  const records = core.extractRecordsFromResponse(
+    "/compass_api/shop/product/product_rank/image_text_bring_good",
+    graphicPayloadWithExplicitVideoUrl
+  );
+
+  assert.equal(records.length, 1);
+  assert.equal(records[0].kind, "graphic");
+  assert.equal(records[0].targetUrl, "https://www.douyin.com/video/7355555555555555555");
+  assert.equal(records[0].targetDecision && records[0].targetDecision.reason, "explicit_video_url");
+}
+
+{
+  const records = core.extractRecordsFromResponse(
+    "/compass_api/shop/product/product_rank/graphic_trade_rank",
+    graphicPayloadWithIdOnly
+  );
+
+  assert.equal(records.length, 1);
+  assert.equal(records[0].kind, "graphic");
+  assert.equal(records[0].targetUrl, "https://www.douyin.com/note/7399999999999999999");
+  assert.equal(records[0].targetDecision && records[0].targetDecision.reason, "graphic_id_note_fallback");
+}
+
+{
+  const records = core.extractRecordsFromResponse(
+    "/compass_api/content/rank/image_text_direct_trade",
+    graphicPayloadWithStrongVideoSignal
+  );
+
+  assert.equal(records.length, 1);
+  assert.equal(records[0].kind, "video");
+  assert.equal(records[0].targetUrl, "https://www.douyin.com/video/7366666666666666666");
+  assert.equal(records[0].targetDecision && records[0].targetDecision.reason, "strong_video_signal");
+}
+
+{
+  const records = core.extractRecordsFromResponse(
+    "/compass_api/content/rank/direct_trade",
+    graphicPayloadWithAwemeId
+  );
+
+  assert.equal(records.length, 1);
+  assert.equal(records[0].kind, "graphic");
+  assert.equal(records[0].targetUrl, "https://www.douyin.com/note/7311111111111111111");
+}
+
+{
+  const records = core.extractRecordsFromResponse(
+    "/compass_api/content/rank/image_text_direct_trade",
+    nestedGraphicPayload
+  );
+
+  assert.equal(records.length, 1);
+  assert.equal(records[0].kind, "graphic");
+  assert.equal(records[0].targetUrl, "https://www.douyin.com/note/7322222222222222222");
+  assert.equal(records[0].title, "嵌套图文标题");
+  assert.deepEqual(records[0].imageKeys, ["https://p3-sign.douyinpic.com/nested-graphic.webp"]);
+}
+
+{
+  const records = core.extractRecordsFromResponse(
+    "/compass_api/shop/content/image_text_direct_trade/board_list",
+    realShapeGraphicPayload
+  );
+
+  assert.equal(records.length, 1);
+  assert.equal(records[0].kind, "graphic");
+  assert.equal(records[0].targetUrl, "https://www.douyin.com/note/7344444444444444444");
+  assert.equal(records[0].title, "#玛朵缇狸红野樱 不愧是男神收割机");
+}
+
+{
+  const records = core.extractRecordsFromResponse(
+    "/compass_api/shop/product/product_rank/image_text_bring_good",
+    graphicPayloadWithUrl
+  );
+  const match = core.findBestRecordForSnapshot(
+    {
+      hrefs: [],
+      imageUrls: ["https://p3-sign.douyinpic.com/graphic-cover.jpeg?from=dom"],
+      text: "排名 1 夏日穿搭图文 成交金额"
+    },
+    records
+  );
+
+  assert.equal(match && match.targetUrl, records[0].targetUrl);
+}
+
+{
+  const records = core.extractRecordsFromResponse(
+    "/compass_api/content/rank/direct_trade",
+    graphicPayloadWithAwemeId
+  );
+  const match = core.findBestRecordForSnapshot(
+    {
+      hrefs: [],
+      imageUrls: [],
+      ids: ["7311111111111111111"],
+      text: "成交金额 佣金 图文"
+    },
+    records
+  );
+
+  assert.equal(match && match.targetUrl, "https://www.douyin.com/note/7311111111111111111");
+}
+
+{
+  const records = core.extractRecordsFromResponse(
+    "/compass_api/shop/content/image_text_direct_trade/board_list",
+    duplicateTitleGraphicPayload
+  );
+  const match = core.findBestRecordForSnapshot(
+    {
+      hrefs: [],
+      imageUrls: ["https://p3-sign.douyinpic.com/dup-two.jpeg?from=dom"],
+      ids: ["7377777777777777772"],
+      text: "排名 2 #重复标题 成交金额"
+    },
+    records
+  );
+
+  assert.equal(match && match.targetUrl, "https://www.douyin.com/video/7377777777777777772");
+}
+
+{
+  const match = core.findBestRecordForSnapshot(
+    {
+      hrefs: [],
+      imageUrls: [],
+      ids: ["7644607026655509169"],
+      text: "点击复制图文 ID \"7644607026655509169\""
+    },
+    []
+  );
+
+  assert.equal(match && match.kind, "graphic");
+  assert.equal(match && match.targetUrl, "https://www.douyin.com/note/7644607026655509169");
+}
+
+{
+  const records = core.extractRecordsFromResponse(
+    "/compass_api/shop/content/image_text_direct_trade/board_list",
+    realShapeGraphicPayload
+  );
+  const match = core.findBestRecordForSnapshot(
+    {
+      hrefs: [],
+      imageUrls: [],
+      ids: [],
+      text: "排名 1 #玛朵缇狸红野樱 不愧是男神收割... Noctis 1452960277 成交金额"
+    },
+    records
+  );
+
+  assert.equal(match && match.targetUrl, "https://www.douyin.com/note/7344444444444444444");
+}
+
+console.log("core tests passed");

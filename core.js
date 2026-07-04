@@ -1,0 +1,686 @@
+(function (root, factory) {
+  const api = factory();
+
+  if (typeof module === "object" && module.exports) {
+    module.exports = api;
+  }
+
+  root.DoudianJumpCore = api;
+})(typeof globalThis !== "undefined" ? globalThis : window, function () {
+  const LINK_KEYS = new Set([
+    "url",
+    "link",
+    "shareurl",
+    "sharelink",
+    "detailurl",
+    "detailuri",
+    "itemurl",
+    "awemeurl",
+    "jumpurl",
+    "schemaurl",
+    "schema",
+    "weburl",
+    "playurl",
+    "videoplayurl"
+  ]);
+
+  const IMAGE_KEYS = new Set([
+    "cover",
+    "coverurl",
+    "coveruri",
+    "image",
+    "imageurl",
+    "img",
+    "imgurl",
+    "pic",
+    "picurl",
+    "thumbnail",
+    "thumburl",
+    "videocover",
+    "videoimg",
+    "articlecover",
+    "itemcover",
+    "awemecover",
+    "urllist"
+  ]);
+
+  const TITLE_KEYS = new Set([
+    "title",
+    "name",
+    "desc",
+    "description",
+    "itemtitle",
+    "awemetitle",
+    "videoname",
+    "videotitle",
+    "articletitle",
+    "graphictitle",
+    "contenttitle"
+  ]);
+
+  const ID_KEYS = new Set([
+    "id",
+    "itemid",
+    "awemeid",
+    "videoid",
+    "noteid",
+    "articleid",
+    "contentid",
+    "groupid",
+    "materialid",
+    "creativeid"
+  ]);
+
+  const GRAPHIC_ID_KEYS = ["noteid", "articleid", "awemeid", "contentid", "itemid", "groupid", "id"];
+  const VIDEO_ID_KEYS = ["videoid", "awemeid", "itemid", "id"];
+  const LONG_ID_RE = /\b\d{12,24}\b/g;
+
+  function normaliseKey(key) {
+    return String(key || "").toLowerCase().replace(/[_\-\s]/g, "");
+  }
+
+  function isObject(value) {
+    return value !== null && typeof value === "object";
+  }
+
+  function asText(value) {
+    if (value === null || value === undefined) return "";
+    if (typeof value === "string") return value.trim();
+    if (typeof value === "number" || typeof value === "bigint") return String(value);
+    return "";
+  }
+
+  function normalizeImageUrl(value) {
+    let text = asText(value);
+    if (!text) return "";
+    if (text.startsWith("//")) text = "https:" + text;
+
+    const match = text.match(/https?:\/\/[^\s"'<>]+/);
+    if (match) text = match[0];
+
+    return text.split("#")[0].split("?")[0];
+  }
+
+  function isProbablyImageUrl(url) {
+    return /\.(jpe?g|png|webp|gif|bmp|avif)(?:$|[?#])/i.test(url) || /douyinpic\.com|byteimg\.com|pstatp\.com/i.test(url);
+  }
+
+  function decodeLoose(value) {
+    let text = asText(value);
+
+    for (let i = 0; i < 2; i += 1) {
+      try {
+        const decoded = decodeURIComponent(text);
+        if (decoded === text) break;
+        text = decoded;
+      } catch (_err) {
+        break;
+      }
+    }
+
+    return text;
+  }
+
+  function extractHttpUrl(value) {
+    const text = decodeLoose(value).replace(/\\u0026/g, "&");
+    const direct = text.match(/https?:\/\/[^\s"'<>]+/);
+    if (!direct) return "";
+
+    return direct[0].replace(/[),.;]+$/, "");
+  }
+
+  function isDouyinContentUrl(url) {
+    return /^https?:\/\/([^/]+\.)?douyin\.com\/(video|note|discover|share|user|aweme)\b/i.test(url);
+  }
+
+  function douyinVideoUrlFromId(id) {
+    return id ? "https://www.douyin.com/video/" + id : "";
+  }
+
+  function douyinNoteUrlFromId(id) {
+    return id ? "https://www.douyin.com/note/" + id : "";
+  }
+
+  function normalizeDouyinTargetUrl(url, id) {
+    if (!url || !/^https?:\/\//i.test(url) || isProbablyImageUrl(url)) return "";
+
+    const text = String(url);
+    const contentId = id || ((text.match(/\/(?:note|video|aweme)\/(\d{12,24})/i) || [])[1]);
+    if (contentId && /\/\/([^/]+\.)?douyin\.com\/(?:note|video|aweme)\//i.test(text)) return text;
+
+    return text;
+  }
+
+  function collectKeyValues(value, output, depth) {
+    if (!isObject(value) || depth > 7 || output.length > 800) return;
+
+    if (Array.isArray(value)) {
+      value.forEach(item => collectKeyValues(item, output, depth + 1));
+      return;
+    }
+
+    Object.keys(value).forEach(key => {
+      const child = value[key];
+      output.push({ key: normaliseKey(key), value: child });
+      if (isObject(child)) collectKeyValues(child, output, depth + 1);
+    });
+  }
+
+  function valuesForKeys(item, keys) {
+    const pairs = [];
+    collectKeyValues(item, pairs, 0);
+    return pairs.filter(pair => keys.has(pair.key)).map(pair => pair.value);
+  }
+
+  function firstTextForKeys(item, keys) {
+    const pairs = [];
+    collectKeyValues(item, pairs, 0);
+
+    for (const key of keys) {
+      const found = pairs.find(pair => pair.key === key && asText(pair.value));
+      if (found) {
+        return asText(found.value);
+      }
+    }
+
+    return "";
+  }
+
+  function firstIdForKind(item, kind) {
+    const ids = collectIdsForKind(item, kind);
+    return ids[0] || "";
+  }
+
+  function collectIdsForKind(item, kind) {
+    const pairs = [];
+    collectKeyValues(item, pairs, 0);
+    const preferred = kind === "graphic" ? GRAPHIC_ID_KEYS : VIDEO_ID_KEYS;
+    const results = [];
+
+    for (const key of preferred) {
+      pairs.forEach(pair => {
+        if (pair.key !== key) return;
+        const text = asText(pair.value);
+        if (text) results.push(text);
+      });
+    }
+
+    return Array.from(new Set(results));
+  }
+
+  function collectImageKeys(item) {
+    const results = [];
+    const pairs = [];
+    collectKeyValues(item, pairs, 0);
+
+    pairs.forEach(pair => {
+      const keyLooksImage = IMAGE_KEYS.has(pair.key) || /(cover|image|img|pic|thumb)/i.test(pair.key);
+
+      if (!keyLooksImage) return;
+
+      if (typeof pair.value === "string") {
+        const normalized = normalizeImageUrl(pair.value);
+        if (normalized) results.push(normalized);
+        return;
+      }
+
+      if (Array.isArray(pair.value)) {
+        pair.value.forEach(item => {
+          if (typeof item === "string") {
+            const normalized = normalizeImageUrl(item);
+            if (normalized) results.push(normalized);
+          }
+        });
+      }
+    });
+
+    pairs.forEach(pair => {
+      if (typeof pair.value !== "string") return;
+      if (!isProbablyImageUrl(pair.value)) return;
+
+      const normalized = normalizeImageUrl(pair.value);
+      if (normalized) results.push(normalized);
+    });
+
+    return Array.from(new Set(results)).slice(0, 20);
+  }
+
+  function collectCandidateUrls(item) {
+    const pairs = [];
+    const urls = [];
+    collectKeyValues(item, pairs, 0);
+
+    pairs.forEach(pair => {
+      if (typeof pair.value !== "string") return;
+      if (!LINK_KEYS.has(pair.key) && !/url|link|schema/i.test(pair.key)) return;
+
+      const url = extractHttpUrl(pair.value);
+      if (url && isDouyinContentUrl(url) && !isProbablyImageUrl(url)) urls.push(url);
+    });
+
+    pairs.forEach(pair => {
+      if (typeof pair.value !== "string") return;
+      const url = extractHttpUrl(pair.value);
+      if (url && isDouyinContentUrl(url) && !isProbablyImageUrl(url)) urls.push(url);
+    });
+
+    return Array.from(new Set(urls));
+  }
+
+  function hasDirectRecordSignal(item) {
+    if (!isObject(item) || Array.isArray(item)) return false;
+
+    return Object.keys(item).some(key => {
+      const normalized = normaliseKey(key);
+      return LINK_KEYS.has(normalized) || IMAGE_KEYS.has(normalized) || TITLE_KEYS.has(normalized) || ID_KEYS.has(normalized) || /(aweme|video|article|note|graphic|content|item)/i.test(key);
+    });
+  }
+
+  function collectSignalText(sourceUrl, item, explicitUrl) {
+    const pairs = [];
+    collectKeyValues(item, pairs, 0);
+
+    const values = pairs
+      .filter(pair => /type|content|media|rank|aweme|video|article|note|graphic|photo|item/.test(pair.key))
+      .map(pair => asText(pair.value))
+      .filter(Boolean);
+
+    return [sourceUrl || "", explicitUrl || ""].concat(values).join(" ").toLowerCase();
+  }
+
+  function hasStrongVideoSignal(sourceUrl, item) {
+    const pairs = [];
+    collectKeyValues(item, pairs, 0);
+
+    const source = String(sourceUrl || "").toLowerCase();
+    if (/\/video(?:\/|_|-)|video_rank|rank_video/.test(source) && !/image[_-]?text|graphic|note|article|photo/.test(source)) {
+      return true;
+    }
+
+    return pairs.some(pair => {
+      const key = pair.key;
+      const value = asText(pair.value);
+      if (!value && typeof pair.value !== "number") return false;
+
+      if (key === "videoid" || key === "videourl" || key === "videoplayurl") return true;
+      if ((key === "duration" || key === "videoduration") && /^\d+$/.test(String(pair.value))) return true;
+      if (/^video(play)?url$/.test(key)) return true;
+
+      return false;
+    });
+  }
+
+  function guessKind(sourceUrl, item, explicitUrl) {
+    const haystack = collectSignalText(sourceUrl, item, explicitUrl);
+    const strongVideoSignal = hasStrongVideoSignal(sourceUrl, item);
+    const hasGraphicSignal = /\/note\/|image[_-]?text|graphic|article|note|photo|atlas|图文|图片/.test(haystack);
+    const hasVideoSignal = /\/video\/|video|短视频|视频/.test(haystack);
+
+    if (strongVideoSignal) return "video";
+    if (hasGraphicSignal) return "graphic";
+    if (hasVideoSignal) return "video";
+
+    if (explicitUrl && /\/video\//i.test(explicitUrl)) return "video";
+
+    return "graphic";
+  }
+
+  function chooseTarget(sourceUrl, item, kind, id, explicitUrl) {
+    const normalizedExplicitUrl = normalizeDouyinTargetUrl(explicitUrl, id);
+    if (normalizedExplicitUrl) {
+      const explicitReason = /\/video\//i.test(normalizedExplicitUrl)
+        ? "explicit_video_url"
+        : /\/note\//i.test(normalizedExplicitUrl)
+          ? "explicit_note_url"
+          : "explicit_content_url";
+
+      return {
+        url: normalizedExplicitUrl,
+        decision: {
+          reason: explicitReason,
+          explicitUrl: normalizedExplicitUrl
+        }
+      };
+    }
+
+    if (!id) {
+      return {
+        url: "",
+        decision: {
+          reason: "missing_id"
+        }
+      };
+    }
+
+    if (kind === "video" || hasStrongVideoSignal(sourceUrl, item)) {
+      return {
+        url: douyinVideoUrlFromId(id),
+        decision: {
+          reason: "strong_video_signal"
+        }
+      };
+    }
+
+    return {
+      url: douyinNoteUrlFromId(id),
+      decision: {
+        reason: "graphic_id_note_fallback"
+      }
+    };
+  }
+
+  function makeRecord(sourceUrl, item) {
+    if (!hasDirectRecordSignal(item)) return null;
+
+    const candidateUrls = collectCandidateUrls(item);
+    const explicitUrl = candidateUrls.find(isDouyinContentUrl) || "";
+    const kind = guessKind(sourceUrl, item, explicitUrl);
+    const ids = collectIdsForKind(item, kind);
+    const id = ids[0] || "";
+    const target = chooseTarget(sourceUrl, item, kind, id, explicitUrl);
+    const targetUrl = target.url;
+    const title = firstTextForKeys(item, TITLE_KEYS);
+    const imageKeys = collectImageKeys(item);
+
+    if (!targetUrl) return null;
+    if (!explicitUrl && !title) return null;
+    if (!title && imageKeys.length === 0 && !explicitUrl) return null;
+
+    return {
+      kind,
+      id,
+      ids,
+      title,
+      targetUrl,
+      candidateUrls,
+      targetDecision: target.decision,
+      imageKeys,
+      sourceUrl: sourceUrl || ""
+    };
+  }
+
+  function walkRecords(sourceUrl, value, output, depth) {
+    if (!isObject(value) || depth > 8 || output.length > 500) return;
+
+    if (Array.isArray(value)) {
+      value.forEach(item => walkRecords(sourceUrl, item, output, depth + 1));
+      return;
+    }
+
+    const record = makeRecord(sourceUrl, value);
+    if (record) output.push(record);
+
+    Object.keys(value).forEach(key => {
+      const child = value[key];
+      if (isObject(child)) walkRecords(sourceUrl, child, output, depth + 1);
+    });
+  }
+
+  function dedupeRecords(records) {
+    const byKey = new Map();
+
+    records.forEach(record => {
+      const key = record.targetUrl || [record.kind, record.id].join("|");
+      const current = byKey.get(key);
+
+      if (!current || recordCompletenessScore(record) > recordCompletenessScore(current)) {
+        byKey.set(key, record);
+      }
+    });
+
+    return Array.from(byKey.values());
+  }
+
+  function recordCompletenessScore(record) {
+    let score = 0;
+    if (record.id) score += 10;
+    if (record.title) score += Math.min(record.title.length, 20);
+    if (record.imageKeys && record.imageKeys.length > 0) score += 20 + record.imageKeys.length;
+    if (record.targetUrl && isDouyinContentUrl(record.targetUrl)) score += 20;
+    return score;
+  }
+
+  function extractRecordsFromResponse(sourceUrl, payload) {
+    const records = [];
+    walkRecords(sourceUrl || "", payload, records, 0);
+    return dedupeRecords(records);
+  }
+
+  function directUrlFromSnapshot(snapshot) {
+    const hrefs = Array.isArray(snapshot && snapshot.hrefs) ? snapshot.hrefs : [];
+
+    for (const href of hrefs) {
+      const url = extractHttpUrl(href);
+      if (url && isDouyinContentUrl(url) && !isProbablyImageUrl(url)) {
+        return normalizeDouyinTargetUrl(url, "") || url;
+      }
+    }
+
+    return "";
+  }
+
+  function findBestRecordForSnapshot(snapshot, records) {
+    const result = explainMatchForSnapshot(snapshot, records);
+    return result && result.record;
+  }
+
+  function explainMatchForSnapshot(snapshot, records) {
+    const directUrl = directUrlFromSnapshot(snapshot);
+    if (directUrl) {
+      return {
+        reason: "direct_href",
+        record: {
+          kind: /\/video\//i.test(directUrl) ? "video" : "graphic",
+          id: "",
+          ids: [],
+          title: "",
+          targetUrl: directUrl,
+          imageKeys: []
+        }
+      };
+    }
+
+    const imageKeys = new Set((snapshot.imageUrls || []).map(normalizeImageUrl).filter(Boolean));
+    const text = String(snapshot.text || "").replace(/\s+/g, " ");
+    const snapshotIds = collectSnapshotIds(snapshot);
+
+    for (const record of records || []) {
+      const recordIds = new Set((record.ids || [record.id]).filter(Boolean));
+      if (snapshotIds.some(id => recordIds.has(id))) {
+        return {
+          reason: "id",
+          record
+        };
+      }
+    }
+
+    for (const record of records || []) {
+      if (record.imageKeys && record.imageKeys.some(image => imageKeys.has(image))) {
+        return {
+          reason: "image",
+          record
+        };
+      }
+    }
+
+    for (const record of records || []) {
+      if (titleMatchesSnapshot(record.title, text)) {
+        return {
+          reason: "title",
+          record
+        };
+      }
+    }
+
+    const directGraphicRecord = graphicRecordFromSnapshotIds(snapshot, snapshotIds);
+
+    if (directGraphicRecord) {
+      return {
+        reason: "snapshot_graphic_id",
+        record: directGraphicRecord
+      };
+    }
+
+    return null;
+  }
+
+  function graphicRecordFromSnapshotIds(snapshot, snapshotIds) {
+    const text = String(snapshot && snapshot.text || "");
+    if (!/(图文\s*ID|点击复制图文|\/note\/|note|article|image[_-]?text|graphic|photo)/i.test(text)) return null;
+
+    const id = (snapshotIds || []).find(value => /^\d{12,24}$/.test(String(value || "")));
+    if (!id) return null;
+
+    return {
+      kind: "graphic",
+      id,
+      ids: [id],
+      title: "",
+      targetUrl: douyinNoteUrlFromId(id),
+      candidateUrls: [],
+      targetDecision: {
+        reason: "snapshot_graphic_id_note_fallback"
+      },
+      imageKeys: [],
+      sourceUrl: ""
+    };
+  }
+
+  function normalizeMatchText(value) {
+    return String(value || "")
+      .replace(/\s+/g, "")
+      .replace(/[.。…]+/g, "")
+      .toLowerCase();
+  }
+
+  function titleMatchesSnapshot(title, snapshotText) {
+    const normalizedTitle = normalizeMatchText(title);
+    const normalizedText = normalizeMatchText(snapshotText);
+
+    if (normalizedTitle.length < 4 || !normalizedText) return false;
+    if (normalizedText.includes(normalizedTitle)) return true;
+
+    const prefix = normalizedTitle.slice(0, Math.min(10, normalizedTitle.length));
+    if (prefix.length >= 4 && normalizedText.includes(prefix)) return true;
+
+    for (let size = Math.min(16, normalizedTitle.length); size >= 6; size -= 1) {
+      for (let start = 0; start + size <= normalizedTitle.length; start += 1) {
+        if (normalizedText.includes(normalizedTitle.slice(start, start + size))) {
+          return true;
+        }
+      }
+    }
+
+    return false;
+  }
+
+  function collectSnapshotIds(snapshot) {
+    const values = []
+      .concat((snapshot && snapshot.ids) || [])
+      .concat((snapshot && snapshot.hrefs) || [])
+      .concat(snapshot && snapshot.text ? [snapshot.text] : []);
+
+    const ids = [];
+    values.forEach(value => {
+      const text = asText(value);
+      if (!text) return;
+      const matches = text.match(LONG_ID_RE);
+      if (matches) ids.push(...matches);
+    });
+
+    return Array.from(new Set(ids));
+  }
+
+  function closestContainer(element) {
+    if (!element || !element.closest) return element;
+
+    const selectors = [
+      "tr",
+      "[role='row']",
+      "[data-row-key]",
+      ".ant-table-row",
+      ".semi-table-row",
+      ".rank-item",
+      ".rank-card",
+      ".card",
+      "li"
+    ];
+
+    for (const selector of selectors) {
+      const found = element.closest(selector);
+      if (found) return found;
+    }
+
+    let current = element;
+    for (let i = 0; current && i < 5; i += 1) {
+      if (current.querySelectorAll && current.querySelectorAll("img").length > 0) {
+        return current;
+      }
+      current = current.parentElement;
+    }
+
+    return element;
+  }
+
+  function createSnapshotFromElement(element) {
+    const container = closestContainer(element);
+    const hrefs = [];
+    const imageUrls = [];
+    const ids = [];
+    const attributeTexts = [];
+
+    const ownLink = element && element.closest ? element.closest("a[href]") : null;
+    if (ownLink && ownLink.href) hrefs.push(ownLink.href);
+
+    if (container && container.querySelectorAll) {
+      container.querySelectorAll("a[href]").forEach(link => hrefs.push(link.href));
+      container.querySelectorAll("img").forEach(img => {
+        if (img.currentSrc) imageUrls.push(img.currentSrc);
+        if (img.src) imageUrls.push(img.src);
+      });
+      collectElementIds(container, ids, attributeTexts);
+    }
+
+    return {
+      hrefs: Array.from(new Set(hrefs)),
+      imageUrls: Array.from(new Set(imageUrls)),
+      ids: Array.from(new Set(ids)),
+      text: [
+        String((container && (container.innerText || container.textContent)) || ""),
+        attributeTexts.join(" ")
+      ].filter(Boolean).join(" ")
+    };
+  }
+
+  function collectElementIds(container, output, attributeTexts) {
+    if (!container || !container.querySelectorAll) return;
+
+    [container].concat(Array.from(container.querySelectorAll("*"))).forEach(node => {
+      if (!node || !node.attributes) return;
+
+      Array.from(node.attributes).forEach(attr => {
+        if (!attr) return;
+
+        const name = String(attr.name || "");
+        const value = String(attr.value || "");
+        const interestingName = /^data-/i.test(name) || /title|aria|alt|label|id|href|copy|clip|value/i.test(name);
+        const interestingValue = /图文\s*ID|点击复制|复制.*ID|\/note\/|note|article|aweme|image[_-]?text|graphic/i.test(value);
+
+        if (!interestingName && !interestingValue) return;
+
+        const matches = value.match(LONG_ID_RE);
+        if (matches) output.push(...matches);
+        if (interestingValue && attributeTexts) attributeTexts.push(value);
+      });
+    });
+  }
+
+  return {
+    normalizeImageUrl,
+    extractRecordsFromResponse,
+    findBestRecordForSnapshot,
+    explainMatchForSnapshot,
+    createSnapshotFromElement,
+    isDouyinContentUrl
+  };
+});

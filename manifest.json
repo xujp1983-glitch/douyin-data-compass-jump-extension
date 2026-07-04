@@ -1,0 +1,39 @@
+{
+    "manifest_version": 3,
+    "name": "创新跳转插件",
+    "version": "0.0.2",
+    "permissions": [
+        "storage",
+        "activeTab",
+        "tabs",
+        "scripting"
+    ],
+    "host_permissions": [
+        "https://compass.jinritemai.com/*",
+        "https://www.douyin.com/*"
+    ],
+    "background": {
+        "service_worker": "background_wrapper.js"
+    },
+    "content_scripts": [
+        {
+            "matches": [
+                "https://compass.jinritemai.com/*"
+            ],
+            "js": ["loader.js"],
+            "run_at": "document_start",
+            "all_frames": true
+        }
+    ],
+    "web_accessible_resources": [
+        {
+            "resources": ["core.js", "xhr.js"],
+            "matches": ["https://compass.jinritemai.com/*"]
+        }
+    ],
+    "icons": {
+        "16": "images/icon16.png",
+        "48": "images/icon48.png",
+        "128": "images/icon128.png"
+    }
+} 
