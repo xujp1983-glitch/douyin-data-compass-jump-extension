@@ -74,6 +74,47 @@
   const GRAPHIC_ID_KEYS = ["noteid", "articleid", "awemeid", "contentid", "itemid", "groupid", "id"];
   const VIDEO_ID_KEYS = ["videoid", "awemeid", "itemid", "id"];
   const LONG_ID_RE = /\b\d{12,24}\b/g;
+  const IGNORED_CLICK_SELECTOR = [
+    "button",
+    "input",
+    "textarea",
+    "select",
+    "[role='button']",
+    "[role='menuitem']",
+    "[role='tab']",
+    "[aria-selected]",
+    ".semi-tabs-tab",
+    ".ant-tabs-tab",
+    ".semi-pagination",
+    ".ant-pagination",
+    ".byted-pagination",
+    "[class*='pagination']",
+    "footer",
+    "[class*='footer']",
+    "[class*='float']",
+    "[class*='robot']",
+    "[class*='assistant']",
+    "[class*='customer']",
+    "[class*='help']",
+  ].join(",");
+  const CONTENT_CLICK_SELECTOR = [
+    "img",
+    "video",
+    "picture",
+    "[class*='cover']",
+    "[class*='poster']",
+    "[class*='thumb']",
+    "[class*='title']",
+    "[class*='name']",
+    "[class*='author']",
+    "[class*='avatar']",
+    "[class*='creator']",
+    "[data-clipboard-text]",
+    "[data-copy-text]",
+    "[data-id]",
+    "[data-item-id]",
+    "[data-note-id]"
+  ].join(",");
 
   function normaliseKey(key) {
     return String(key || "").toLowerCase().replace(/[_\-\s]/g, "");
@@ -131,6 +172,59 @@
 
   function isDouyinContentUrl(url) {
     return /^https?:\/\/([^/]+\.)?douyin\.com\/(video|note|discover|share|user|aweme)\b/i.test(url);
+  }
+
+  function clickText(target) {
+    if (!target) return "";
+
+    const parts = [target.innerText, target.textContent];
+    if (target.getAttribute) {
+      ["title", "aria-label", "alt", "data-clipboard-text", "data-copy-text", "data-id", "data-item-id", "data-note-id"].forEach(name => {
+        const value = target.getAttribute(name);
+        if (value) parts.push(value);
+      });
+    }
+
+    return parts.filter(Boolean).join(" ").replace(/\s+/g, " ").trim();
+  }
+
+  function isMetricLikeText(text) {
+    const value = String(text || "").trim();
+    if (!value) return false;
+    if (/^[￥¥]?\s*[\d,.]+(?:\s*[万千百kK])?(?:\s*[-~–—]\s*[￥¥]?\s*[\d,.]+(?:\s*[万千百kK])?)?$/.test(value)) return true;
+    if (/^[\d,.]+(?:\s*[万千百kK])?(?:\s*[-~–—]\s*[\d,.]+(?:\s*[万千百kK])?)?$/.test(value)) return true;
+    return false;
+  }
+
+  function isLikelyContentText(text) {
+    const value = String(text || "").trim();
+    if (!value || value.length > 120 || isMetricLikeText(value)) return false;
+    if (/图文\s*ID|点击复制.*ID|复制.*ID|(?:note|article|aweme|video)[^\d]{0,30}\d{12,24}/i.test(value)) return true;
+    if (/\b\d{12,24}\b/.test(value) && /ID|作者|达人|网友|推荐|@|#/.test(value)) return true;
+    if (/[#@]|[\u4e00-\u9fff]{4,}/.test(value) && !/成交|金额|销量|指数|佣金|转化率|排名|上新榜/.test(value)) return true;
+    return false;
+  }
+
+  function classifyJumpIntent(target) {
+    if (!target || !target.closest) return "none";
+    if (target.closest(IGNORED_CLICK_SELECTOR)) return "ignore";
+
+    const link = target.closest("a[href]");
+    if (link) {
+      const href = String(link.href || (link.getAttribute && link.getAttribute("href")) || "");
+      return isDouyinContentUrl(href) ? "content" : "ignore";
+    }
+
+    if (target.closest(CONTENT_CLICK_SELECTOR)) return "content";
+
+    const text = clickText(target);
+    if (isLikelyContentText(text)) return "content";
+
+    return "none";
+  }
+
+  function shouldIgnoreClickTarget(target) {
+    return classifyJumpIntent(target) === "ignore";
   }
 
   function douyinVideoUrlFromId(id) {
@@ -483,8 +577,9 @@
     const imageKeys = new Set((snapshot.imageUrls || []).map(normalizeImageUrl).filter(Boolean));
     const text = String(snapshot.text || "").replace(/\s+/g, " ");
     const snapshotIds = collectSnapshotIds(snapshot);
+    const candidates = Array.isArray(records) ? records.slice().reverse() : [];
 
-    for (const record of records || []) {
+    for (const record of candidates) {
       const recordIds = new Set((record.ids || [record.id]).filter(Boolean));
       if (snapshotIds.some(id => recordIds.has(id))) {
         return {
@@ -494,7 +589,7 @@
       }
     }
 
-    for (const record of records || []) {
+    for (const record of candidates) {
       if (record.imageKeys && record.imageKeys.some(image => imageKeys.has(image))) {
         return {
           reason: "image",
@@ -503,7 +598,7 @@
       }
     }
 
-    for (const record of records || []) {
+    for (const record of candidates) {
       if (titleMatchesSnapshot(record.title, text)) {
         return {
           reason: "title",
@@ -681,6 +776,8 @@
     findBestRecordForSnapshot,
     explainMatchForSnapshot,
     createSnapshotFromElement,
-    isDouyinContentUrl
+    isDouyinContentUrl,
+    classifyJumpIntent,
+    shouldIgnoreClickTarget
   };
 });

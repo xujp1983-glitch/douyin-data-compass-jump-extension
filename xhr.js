@@ -676,13 +676,8 @@
     if (!event || event.defaultPrevented) return false;
     if (event.button !== undefined && event.button !== 0) return false;
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
-    if (
-      event.target &&
-      event.target.closest &&
-      event.target.closest("button,input,textarea,select,[role='tab'],[aria-selected],.semi-tabs-tab,.ant-tabs-tab")
-    ) {
-      return false;
-    }
+    if (core.classifyJumpIntent && core.classifyJumpIntent(event.target) !== "content") return false;
+    if (!core.classifyJumpIntent && core.shouldIgnoreClickTarget && core.shouldIgnoreClickTarget(event.target)) return false;
 
     return true;
   }

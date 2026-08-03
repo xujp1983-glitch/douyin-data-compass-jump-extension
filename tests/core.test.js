@@ -304,6 +304,110 @@ const realShapeGraphicPayload = {
 }
 
 {
+  const oldRecord = {
+    kind: "graphic",
+    id: "7310000000000000001",
+    ids: ["7310000000000000001"],
+    title: "#同款商品标题",
+    targetUrl: "https://www.douyin.com/note/7310000000000000001",
+    imageKeys: ["https://p3-sign.douyinpic.com/same-product.jpeg"]
+  };
+  const newRecord = {
+    kind: "graphic",
+    id: "7310000000000000002",
+    ids: ["7310000000000000002"],
+    title: "#同款商品标题",
+    targetUrl: "https://www.douyin.com/note/7310000000000000002",
+    imageKeys: ["https://p3-sign.douyinpic.com/same-product.jpeg"]
+  };
+  const match = core.findBestRecordForSnapshot(
+    {
+      hrefs: [],
+      imageUrls: ["https://p3-sign.douyinpic.com/same-product.jpeg?from=dom"],
+      ids: [],
+      text: "排名 1 #同款商品标题 成交金额"
+    },
+    [oldRecord, newRecord]
+  );
+
+  assert.equal(match && match.targetUrl, "https://www.douyin.com/note/7310000000000000002");
+}
+
+{
+  assert.equal(core.classifyJumpIntent({
+    closest(selector) {
+      return selector.includes("a[href]")
+        ? { href: "https://compass.jinritemai.com/shop/product/detail?id=123" }
+        : null;
+    }
+  }), "ignore");
+
+  [".semi-pagination", ".ant-pagination", "[class*='pagination']"].forEach(token => {
+    assert.equal(core.classifyJumpIntent({
+      closest(selector) {
+        return selector.includes(token) ? {} : null;
+      }
+    }), "ignore");
+  });
+
+  ["[class*='float']"].forEach(token => {
+    assert.equal(core.classifyJumpIntent({
+      closest(selector) {
+        if (selector.includes(token)) return {};
+        if (selector.includes("img,video,picture")) return {};
+        return null;
+      }
+    }), "ignore");
+  });
+
+  ["product", "goods", "commodity"].forEach(className => {
+    assert.equal(core.classifyJumpIntent({
+      closest(selector) {
+        if (selector.includes("[class*='" + className + "']")) return {};
+        if (selector.includes("img,video,picture")) return {};
+        return null;
+      }
+    }), "content");
+  });
+
+  assert.equal(core.classifyJumpIntent({
+    closest(selector) {
+      return selector.includes("tr") ? {} : null;
+    },
+    innerText: "￥2.5万-￥5万",
+    textContent: "￥2.5万-￥5万"
+  }), "none");
+
+  [
+    "img,video,picture",
+    "[class*='title']",
+    "[data-clipboard-text]"
+  ].forEach(token => {
+    assert.equal(core.classifyJumpIntent({
+      closest(selector) {
+        return selector.includes(token) ? {} : null;
+      }
+    }), "content");
+  });
+
+  assert.equal(core.classifyJumpIntent({
+    closest() {
+      return null;
+    },
+    innerText: "#五黑露甚紫米饼 五黑露甚紫米饼",
+    textContent: "#五黑露甚紫米饼 五黑露甚紫米饼"
+  }), "content");
+
+  assert.equal(core.classifyJumpIntent({
+    closest(selector) {
+      return selector.includes("a[href]")
+        ? { href: "https://www.douyin.com/note/7310000000000000003" }
+        : null;
+    }
+  }), "content");
+}
+
+{
   const match = core.findBestRecordForSnapshot(
     {
       hrefs: [],
