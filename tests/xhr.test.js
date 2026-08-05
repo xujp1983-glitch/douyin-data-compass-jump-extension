@@ -643,6 +643,41 @@ tests.push((async () => {
   );
 })());
 
+tests.push((async () => {
+  const harness = createHarness();
+  const row = makeProductTableRow({
+    title: "即食板栗仁",
+    workImageUrl: "https://p6-compass-sign.byteimg.com/live-work.webp",
+    productImageUrl: "https://p3-aio.ecombdimg.com/live-chestnut.webp"
+  });
+  const request = harness.context.window.fetch("/compass_api/shop/video/artc_video/rank");
+  harness.requests[0].resolve(response({
+    data: {
+      GetArtcVideoRank: [{
+        arct_video: {
+          item_title: "即食板栗仁",
+          item_cover: "https://p6-compass-sign.byteimg.com/live-work.webp"
+        },
+        bind_product_ids: ["3815426820988338493"],
+        bind_products: [{
+          product_id: "3815426820988338493",
+          product_image: "https://p3-aio.ecombdimg.com/live-chestnut.webp"
+        }]
+      }]
+    }
+  }));
+  await request;
+  await flush();
+
+  harness.click(row.productImage);
+  await flush();
+
+  assert.equal(
+    harness.pendingWindows[0] && harness.pendingWindows[0].url,
+    "https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id=3815426820988338493&origin_type=buyin_profile_other"
+  );
+})());
+
 Promise.all(tests).then(() => {
   console.log("xhr tests passed");
 }).catch(error => {

@@ -109,6 +109,7 @@
             objectHasLongId = true;
             idKeyCounts.set(key, (idKeyCounts.get(key) || 0) + 1);
           }
+
         });
 
         if (objectHasLongId && objectKeySamples.length < 4) {
@@ -330,7 +331,10 @@
 
     const deduped = new Map();
     records.forEach(record => {
-      if (record && record.targetUrl) deduped.set(record.targetUrl, record);
+      if (!record) return;
+      const productTargets = (record.products || []).map(product => product.targetUrl).filter(Boolean).sort();
+      const key = record.targetUrl || ["products", productTargets.join(","), record.title || ""].join("|");
+      if (record.targetUrl || productTargets.length > 0) deduped.set(key, record);
     });
     state.contexts.set(meta.contextKey, {
       generation: meta.generation,

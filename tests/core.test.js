@@ -686,4 +686,48 @@ const productGraphicPayload = {
   assert.equal(mismatchedImage.product, null);
 }
 
+{
+  const records = core.extractRecordsFromResponse(
+    "/compass_api/shop/video/artc_video/rank",
+    {
+      data: {
+        GetArtcVideoRank: [{
+          arct_video: {
+            item_title: "即食板栗仁",
+            item_cover: "https://p6-compass-sign.byteimg.com/live-work.webp"
+          },
+          bind_product_ids: ["3815426820988338493"],
+          bind_products: [{
+            product_id: "3815426820988338493",
+            product_image: "https://p3-aio.ecombdimg.com/live-chestnut.webp",
+            detail_h5_url: "https://example.invalid/untrusted"
+          }]
+        }]
+      }
+    }
+  );
+
+  assert.equal(records.length, 1, "a real artc_video row must survive without a content work ID");
+  assert.equal(records[0].targetUrl, "");
+  assert.equal(records[0].title, "即食板栗仁");
+  assert.deepEqual(records[0].products, [{
+    id: "3815426820988338493",
+    targetUrl: "https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id=3815426820988338493&origin_type=buyin_profile_other",
+    imageKeys: ["https://p3-aio.ecombdimg.com/live-chestnut.webp"]
+  }]);
+
+  const match = core.explainProductMatchForSnapshot(
+    "https://p3-aio.ecombdimg.com/live-chestnut.webp?from=dom",
+    {
+      hrefs: [],
+      imageUrls: ["https://p3-aio.ecombdimg.com/live-chestnut.webp?from=dom"],
+      ids: [],
+      text: "即食板栗仁"
+    },
+    records
+  );
+  assert.equal(match.reason, "unique_product_image");
+  assert.equal(match.product.id, "3815426820988338493");
+}
+
 console.log("core tests passed");

@@ -568,9 +568,9 @@
     const imageKeys = collectImageKeys(item);
     const products = collectAssociatedProducts(item);
 
-    if (!targetUrl) return null;
-    if (!explicitUrl && !title) return null;
-    if (!title && imageKeys.length === 0 && !explicitUrl) return null;
+    if (!targetUrl && (!title || products.length === 0)) return null;
+    if (targetUrl && !explicitUrl && !title) return null;
+    if (targetUrl && !title && imageKeys.length === 0 && !explicitUrl) return null;
 
     return {
       kind,
@@ -607,7 +607,8 @@
     const byKey = new Map();
 
     records.forEach(record => {
-      const key = record.targetUrl || [record.kind, record.id].join("|");
+      const productTargets = (record.products || []).map(product => product.targetUrl).filter(Boolean).sort();
+      const key = record.targetUrl || ["products", productTargets.join(","), normalizeMatchText(record.title)].join("|");
       const current = byKey.get(key);
 
       if (!current || recordCompletenessScore(record) > recordCompletenessScore(current)) {
