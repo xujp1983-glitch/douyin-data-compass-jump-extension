@@ -18,7 +18,7 @@ trap cleanup EXIT
 
 mkdir -p "$PACKAGE_DIR" "$RELEASE_DIR"
 
-for file in manifest.json background_wrapper.js loader.js core.js xhr.js; do
+for file in manifest.json core.js xhr.js; do
   cp "$ROOT/$file" "$PACKAGE_DIR/$file"
 done
 

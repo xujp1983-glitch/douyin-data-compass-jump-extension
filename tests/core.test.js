@@ -172,7 +172,7 @@ const realShapeGraphicPayload = {
 
   assert.equal(records.length, 1);
   assert.equal(records[0].kind, "graphic");
-  assert.equal(records[0].targetUrl, "https://www.douyin.com/note/7388888888888888888?previous_page=app_code_link");
+  assert.equal(records[0].targetUrl, "https://www.douyin.com/note/7388888888888888888");
   assert.deepEqual(records[0].candidateUrls, ["https://www.douyin.com/note/7388888888888888888?previous_page=app_code_link"]);
   assert.equal(records[0].targetDecision && records[0].targetDecision.reason, "explicit_note_url");
   assert.deepEqual(records[0].imageKeys, ["https://p3-sign.douyinpic.com/graphic-cover.jpeg"]);
@@ -330,7 +330,7 @@ const realShapeGraphicPayload = {
     [oldRecord, newRecord]
   );
 
-  assert.equal(match && match.targetUrl, "https://www.douyin.com/note/7310000000000000002");
+  assert.equal(match, null);
 }
 
 {
@@ -440,8 +440,7 @@ const realShapeGraphicPayload = {
     []
   );
 
-  assert.equal(match && match.kind, "graphic");
-  assert.equal(match && match.targetUrl, "https://www.douyin.com/note/7644607026655509169");
+  assert.equal(match, null);
 }
 
 {
@@ -453,13 +452,68 @@ const realShapeGraphicPayload = {
     {
       hrefs: [],
       imageUrls: [],
-      ids: ["7344444444444444444"],
+      ids: [],
       text: "排名 1 #玛朵缇狸红野樱 不愧是男神收割... Noctis 1452960277 成交金额"
     },
     records
   );
 
   assert.equal(match && match.targetUrl, "https://www.douyin.com/note/7344444444444444444");
+}
+
+{
+  const directUserHref = core.explainMatchForSnapshot(
+    {
+      hrefs: ["https://www.douyin.com/user/MS4wLjABAAAA123"],
+      imageUrls: [],
+      ids: [],
+      text: "作者主页"
+    },
+    []
+  );
+
+  assert.equal(core.isDouyinContentUrl("https://www.douyin.com/user/MS4wLjABAAAA123"), false);
+  assert.equal(core.isDouyinContentUrl("https://www.douyin.com/note/7311111111111111111"), true);
+  assert.equal(directUserHref, null);
+}
+
+{
+  const records = core.extractRecordsFromResponse(
+    "/compass_api/content/rank/image_text_direct_trade",
+    {
+      data: {
+        list: [{
+          item_id: "7311111111111111111",
+          title: "链接与记录 ID 不一致",
+          share_url: "https://www.douyin.com/note/7322222222222222222"
+        }]
+      }
+    }
+  );
+
+  assert.equal(records.length, 1);
+  assert.equal(records[0].targetUrl, "https://www.douyin.com/note/7311111111111111111");
+}
+
+{
+  const match = core.explainMatchForSnapshot(
+    {
+      hrefs: [],
+      imageUrls: [],
+      ids: [],
+      text: "普通文本只带有标题的一小段内容"
+    },
+    [{
+      kind: "graphic",
+      id: "7311111111111111111",
+      ids: ["7311111111111111111"],
+      title: "一小段内容不能成为作品身份",
+      targetUrl: "https://www.douyin.com/note/7311111111111111111",
+      imageKeys: []
+    }]
+  );
+
+  assert.equal(match, null);
 }
 
 console.log("core tests passed");

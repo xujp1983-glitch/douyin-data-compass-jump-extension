@@ -11,10 +11,10 @@ PACKAGE_ROOT="innovation-jump-plugin-v${VERSION}"
 
 test -f "$ARCHIVE"
 
+"$ROOT/scripts/artifact-audit.sh" "$ARCHIVE" WORKTREE
+
 for entry in \
   "$PACKAGE_ROOT/manifest.json" \
-  "$PACKAGE_ROOT/background_wrapper.js" \
-  "$PACKAGE_ROOT/loader.js" \
   "$PACKAGE_ROOT/core.js" \
   "$PACKAGE_ROOT/xhr.js" \
   "$PACKAGE_ROOT/images/icon16.png" \

@@ -12,9 +12,15 @@
   }
 
   const state = {
-    records: [],
-    maxRecords: 1000
+    contexts: new Map(),
+    activeContextKey: "",
+    activeGeneration: 0,
+    requestGeneration: 0,
+    clickToken: 0,
+    pendingWindow: null,
+    maxContexts: 12
   };
+  const MAX_RESPONSE_BYTES = 1500000;
 
   const diagnostics = {
     version: "2026-07-04-content-rank",
@@ -35,6 +41,8 @@
         capturedRequests: this.capturedRequests.slice(),
         parsedRecordCount: this.parsedRecordCount,
         records: this.records.slice(),
+        activeContextKey: state.activeContextKey,
+        activeGeneration: state.activeGeneration,
         lastClickSnapshot: this.lastClickSnapshot,
         lastMatch: this.lastMatch,
         lastOpenUrl: this.lastOpenUrl,
@@ -129,8 +137,14 @@
 
   function isBusinessUrl(url) {
     const text = String(url || "");
-    return /rank|榜|content|video|aweme|note|article|graphic|image|text|list|search|chance|compass|ecom|board/i.test(text)
-      && !/\.js(?:\?|$)|\.css(?:\?|$)|\.(?:png|jpe?g|webp|gif|svg|ico|image)(?:\?|$)|tplv-|tos-cn|douyinpic|byteimg|pstatp|tcc-config|monitor_web|slardar|sentry|log|collect|tea/i.test(text);
+    try {
+      const parsed = new URL(text, window.location.href);
+      return parsed.hostname === "compass.jinritemai.com"
+        && /\/(?:compass_)?api\//i.test(parsed.pathname)
+        && /rank|board(?:_list)?|flow_more/i.test(parsed.pathname);
+    } catch (_err) {
+      return false;
+    }
   }
 
   function refreshNetworkResources() {
@@ -255,25 +269,66 @@
     }
   }
 
-  function mergeRecords(records) {
-    if (!records || records.length === 0) return;
-
-    const oldSize = state.records.length;
-    const map = new Map();
-
-    state.records.concat(records).forEach(record => {
-      if (!record || !record.targetUrl) return;
-      const key = [record.targetUrl, record.title || "", (record.imageKeys && record.imageKeys[0]) || ""].join("|");
-      map.set(key, record);
-    });
-
-    state.records = Array.from(map.values()).slice(-state.maxRecords);
-    diagnostics.parsedRecordCount = state.records.length;
-    diagnostics.records = state.records.map(summariseRecord).slice(-100);
-
-    if (state.records.length !== oldSize) {
-      console.log("[竞品助手] 已缓存跳转数据:", state.records.length);
+  function bodyFingerprint(body) {
+    if (body === null || body === undefined) return "";
+    if (typeof body === "string") return body.slice(0, 4096);
+    if (body instanceof URLSearchParams) return body.toString();
+    if (typeof FormData !== "undefined" && body instanceof FormData) {
+      return Array.from(body.entries()).map(entry => entry[0] + "=" + String(entry[1]).slice(0, 200)).join("&");
     }
+    try {
+      return JSON.stringify(body).slice(0, 4096);
+    } catch (_err) {
+      return "";
+    }
+  }
+
+  function requestContextKey(meta) {
+    try {
+      const parsed = new URL(String(meta.url || ""), window.location.href);
+      const query = Array.from(parsed.searchParams.entries())
+        .sort((left, right) => left.join("=").localeCompare(right.join("=")))
+        .map(entry => entry[0] + "=" + entry[1])
+        .join("&");
+      return parsed.pathname + "?" + query + "|" + String(meta.bodyFingerprint || "");
+    } catch (_err) {
+      return "";
+    }
+  }
+
+  function beginBusinessRequest(meta, body) {
+    if (!meta || !isBusinessUrl(meta.url)) return false;
+    meta.bodyFingerprint = bodyFingerprint(body);
+    meta.contextKey = requestContextKey(meta);
+    meta.generation = ++state.requestGeneration;
+    return Boolean(meta.contextKey);
+  }
+
+  function activeRecords() {
+    const context = state.contexts.get(state.activeContextKey);
+    return context ? context.records : [];
+  }
+
+  function replaceContextRecords(meta, records) {
+    if (!meta || !meta.contextKey || !Array.isArray(records)) return;
+    if (meta.generation < state.activeGeneration) return;
+
+    const deduped = new Map();
+    records.forEach(record => {
+      if (record && record.targetUrl) deduped.set(record.targetUrl, record);
+    });
+    state.contexts.set(meta.contextKey, {
+      generation: meta.generation,
+      records: Array.from(deduped.values())
+    });
+    while (state.contexts.size > state.maxContexts) {
+      state.contexts.delete(state.contexts.keys().next().value);
+    }
+    state.activeContextKey = meta.contextKey;
+    state.activeGeneration = meta.generation;
+    diagnostics.parsedRecordCount = activeRecords().length;
+    diagnostics.records = activeRecords().map(summariseRecord).slice(-100);
+    console.log("[竞品助手] 已更新当前榜单跳转数据:", diagnostics.parsedRecordCount);
   }
 
   function parsePayload(meta, payload) {
@@ -283,7 +338,7 @@
       rememberPayloadStats(url, stats);
       const records = core.extractRecordsFromResponse(url || "", payload);
       rememberRequest(meta, records.length, stats);
-      mergeRecords(records);
+      replaceContextRecords(meta, records);
     } catch (_err) {
       // Ignore business payloads that are not ranking lists.
     }
@@ -292,6 +347,7 @@
   function parseResponse(meta, text) {
     if (!text || typeof text !== "string") return;
 
+    if (text.length > MAX_RESPONSE_BYTES) return;
     const trimmed = text.trim();
     if (!trimmed || (trimmed[0] !== "{" && trimmed[0] !== "[")) return;
 
@@ -331,6 +387,15 @@
     return undefined;
   }
 
+  function isSuccessfulJsonResponse(meta, contentType, contentLength) {
+    if (!meta || !meta.contextKey) return false;
+    const status = Number(meta.status || 0);
+    if (status < 200 || status >= 300) return false;
+    if (!/application\/(?:json|[^;]+\+json)/i.test(String(contentType || ""))) return false;
+    const length = Number(contentLength || 0);
+    return !Number.isFinite(length) || length <= 0 || length <= MAX_RESPONSE_BYTES;
+  }
+
   function installXhrHook() {
     const originalOpen = XMLHttpRequest.prototype.open;
     const originalSend = XMLHttpRequest.prototype.send;
@@ -347,9 +412,15 @@
         method: this.__doudianJumpMethod || "GET",
         bodyKeys: summarizeBody(arguments[0])
       };
+      if (!beginBusinessRequest(meta, arguments[0])) {
+        return originalSend.apply(this, arguments);
+      }
 
       this.addEventListener("loadend", () => {
         meta.status = this.status;
+        const contentType = this.getResponseHeader && this.getResponseHeader("content-type");
+        const contentLength = this.getResponseHeader && this.getResponseHeader("content-length");
+        if (!isSuccessfulJsonResponse(meta, contentType, contentLength)) return;
         try {
           if (this.response && typeof this.response === "object") {
             parsePayload(meta, this.response);
@@ -381,12 +452,18 @@
         method: requestMethodFromFetchArgs(args),
         bodyKeys: summarizeBody(requestBodyFromFetchArgs(args))
       };
+      const requestBody = requestBodyFromFetchArgs(args);
+      if (!beginBusinessRequest(requestMeta, requestBody)) {
+        return originalFetch.apply(this, args);
+      }
 
       return originalFetch.apply(this, args).then(response => {
         requestMeta.status = response.status;
+        const contentType = response.headers && response.headers.get && response.headers.get("content-type");
+        const contentLength = response.headers && response.headers.get && response.headers.get("content-length");
+        if (!isSuccessfulJsonResponse(requestMeta, contentType, contentLength)) return response;
         try {
           response.clone().text().then(text => {
-            if (!requestMeta.url) requestMeta.url = response.url;
             parseResponse(requestMeta, text);
           });
         } catch (_err) {
@@ -411,8 +488,9 @@
     const value = String(id || "");
     if (!value) return null;
 
-    for (let index = state.records.length - 1; index >= 0; index -= 1) {
-      const record = state.records[index];
+    const records = activeRecords();
+    for (let index = 0; index < records.length; index += 1) {
+      const record = records[index];
       if (!record) continue;
 
       const ids = (record.ids || []).concat(record.id || []);
@@ -459,7 +537,7 @@
     if (semanticRow) return semanticRow;
 
     let current = element;
-    for (let depth = 0; current && current !== document.body && depth < 10; depth += 1) {
+    for (let depth = 0; current && current !== document.documentElement && depth < 10; depth += 1) {
       if (current.querySelectorAll && findCopyIdElement(current)) {
         return current;
       }
@@ -488,15 +566,16 @@
   function findCopyIdElement(container) {
     if (!container || !container.querySelectorAll) return null;
 
-    const nodes = [container].concat(Array.from(container.querySelectorAll("*")).slice(0, 500));
-
-    return nodes.find(node => {
+    const nodes = Array.from(container.querySelectorAll("*")).slice(0, 500);
+    const candidates = nodes.filter(node => {
       const text = elementSignalText(node);
       if (/图文\s*ID\s*["“]?\d{12,24}/i.test(text)) return true;
       if (/点击复制.*ID|复制.*ID/i.test(text)) return true;
-      if (/^\s*ID\s*$/i.test(text) && node !== container) return true;
+      if (/^\s*ID\s*$/i.test(text)) return true;
       return false;
-    }) || null;
+    });
+
+    return candidates.find(node => !candidates.some(other => other !== node && node.contains && node.contains(other))) || null;
   }
 
   function extractGraphicIdFromText(text) {
@@ -515,36 +594,18 @@
     return match ? match[0] : "";
   }
 
-  function findGraphicIdNearElement(element) {
+  function findGraphicIdNearElement(element, boundary) {
     if (!element) return "";
 
     let current = element;
     for (let i = 0; current && i < 4; i += 1) {
       const id = extractGraphicIdFromText(elementSignalText(current));
       if (id) return id;
+      if (current === boundary) break;
       current = current.parentElement;
     }
 
     return "";
-  }
-
-  function findGraphicIdInDocument() {
-    const tooltipSelectors = [
-      "[role='tooltip']",
-      ".semi-tooltip",
-      ".semi-tooltip-content",
-      ".ant-tooltip",
-      ".ant-tooltip-inner",
-      ".tooltip"
-    ].join(",");
-
-    const nodes = document.querySelectorAll ? Array.from(document.querySelectorAll(tooltipSelectors)).slice(-12) : [];
-    for (let index = nodes.length - 1; index >= 0; index -= 1) {
-      const id = extractGraphicIdFromText(elementSignalText(nodes[index]));
-      if (id) return id;
-    }
-
-    return extractGraphicIdFromText(document.body && (document.body.innerText || document.body.textContent));
   }
 
   function navigatePendingWindow(pendingWindow, record) {
@@ -571,32 +632,43 @@
     return navigator.clipboard.readText().catch(() => "");
   }
 
-  function pollGraphicIdAfterCopy(deadline, clipboardBefore, onDone) {
-    const id = findGraphicIdInDocument();
-    if (id || Date.now() >= deadline) {
-      onDone(id);
+  function pollGraphicIdAfterCopy(clickToken, deadline, clipboardBefore, onDone) {
+    if (clickToken !== state.clickToken) return;
+    if (Date.now() >= deadline) {
+      onDone("");
       return;
     }
 
     readClipboardText().then(text => {
+      if (clickToken !== state.clickToken) return;
       const clipboardId = extractGraphicIdFromText(text) || extractLongIdFromText(text);
       if (clipboardId && String(text || "") !== String(clipboardBefore || "")) {
         onDone(clipboardId);
         return;
       }
 
-      setTimeout(() => pollGraphicIdAfterCopy(deadline, clipboardBefore, onDone), 40);
+      setTimeout(() => pollGraphicIdAfterCopy(clickToken, deadline, clipboardBefore, onDone), 40);
     });
   }
 
-  function openFromCopyIdControl(event, snapshot) {
+  function closePendingWindow() {
+    if (!state.pendingWindow || state.pendingWindow.closed) return;
+    try {
+      state.pendingWindow.close();
+    } catch (_err) {
+      // Ignore popup close failures.
+    }
+    state.pendingWindow = null;
+  }
+
+  function openFromCopyIdControl(event, snapshot, clickToken) {
     const row = rowContainerFromElement(event.target);
     if (!row) return false;
 
     const copyElement = findCopyIdElement(row);
     if (!copyElement) return false;
 
-    const immediateId = findGraphicIdNearElement(copyElement);
+    const immediateId = findGraphicIdNearElement(copyElement, row);
     if (immediateId) {
       const record = recordFromGraphicId(immediateId, "dom_graphic_id_note_fallback");
       diagnostics.lastMatch = {
@@ -607,7 +679,7 @@
       return true;
     }
 
-    const text = String((snapshot && snapshot.text) || "") + " " + String(document.body && document.body.innerText || "");
+    const text = String((snapshot && snapshot.text) || "");
     if (!/图文|note|article|graphic|image[_-]?text|photo/i.test(text)) return false;
 
     let pendingWindow = null;
@@ -616,44 +688,41 @@
     } catch (_err) {
       pendingWindow = null;
     }
+    state.pendingWindow = pendingWindow;
 
-    diagnostics.lastMatch = {
-      reason: "pending_dom_copy_id",
-      record: null
-    };
-
-    internalClick = true;
-    try {
-      copyElement.click();
-    } finally {
-      setTimeout(() => {
-        internalClick = false;
-      }, 0);
-    }
-
-    pollGraphicIdAfterCopy(Date.now() + 1800, "", id => {
-      if (!id) {
-        diagnostics.lastMatch = {
-          reason: "dom_copy_id_not_found",
-          record: null
-        };
-        if (pendingWindow && !pendingWindow.closed) {
-          try {
-            pendingWindow.close();
-          } catch (_err) {
-            // Ignore popup close failures.
-          }
-        }
-        return;
+    diagnostics.lastMatch = { reason: "pending_dom_copy_id", record: null };
+    readClipboardText().then(clipboardBefore => {
+      if (clickToken !== state.clickToken) return;
+      internalClick = true;
+      try {
+        copyElement.click();
+      } finally {
+        setTimeout(() => {
+          internalClick = false;
+        }, 0);
       }
 
-      const record = recordFromGraphicId(id, "dom_copy_id_note_fallback");
-      diagnostics.lastMatch = {
-        reason: "dom_copy_id",
-        record: summariseRecord(record)
-      };
-      navigatePendingWindow(pendingWindow, record);
-      console.log("[竞品助手] 通过页面图文ID打开链接:", record.targetUrl);
+      pollGraphicIdAfterCopy(clickToken, Date.now() + 1800, clipboardBefore, id => {
+        if (clickToken !== state.clickToken) return;
+        if (!id) {
+          diagnostics.lastMatch = { reason: "dom_copy_id_not_found", record: null };
+          if (pendingWindow && !pendingWindow.closed) {
+            try {
+              pendingWindow.close();
+            } catch (_err) {
+              // Ignore popup close failures.
+            }
+          }
+          if (state.pendingWindow === pendingWindow) state.pendingWindow = null;
+          return;
+        }
+
+        const record = recordFromGraphicId(id, "dom_copy_id_note_fallback");
+        diagnostics.lastMatch = { reason: "dom_copy_id", record: summariseRecord(record) };
+        navigatePendingWindow(pendingWindow, record);
+        if (state.pendingWindow === pendingWindow) state.pendingWindow = null;
+        console.log("[竞品助手] 通过页面图文ID打开链接:", record.targetUrl);
+      });
     });
 
     return true;
@@ -663,7 +732,7 @@
     if (!record || record.kind !== "video") return false;
     const reason = record.targetDecision && record.targetDecision.reason;
     if (reason === "explicit_video_url" || reason === "strong_video_signal") return false;
-    if (!/图文|note|article|graphic|image[_-]?text|photo/i.test(String((snapshot && snapshot.text) || "") + " " + String(document.body && document.body.innerText || ""))) {
+    if (!/图文|note|article|graphic|image[_-]?text|photo/i.test(String((snapshot && snapshot.text) || ""))) {
       return false;
     }
 
@@ -687,11 +756,13 @@
       "click",
       event => {
         if (!shouldHandleClick(event)) return;
+        const clickToken = ++state.clickToken;
+        closePendingWindow();
 
         const snapshot = core.createSnapshotFromElement(event.target);
         const match = core.explainMatchForSnapshot
-          ? core.explainMatchForSnapshot(snapshot, state.records)
-          : { reason: "legacy", record: core.findBestRecordForSnapshot(snapshot, state.records) };
+          ? core.explainMatchForSnapshot(snapshot, activeRecords())
+          : { reason: "legacy", record: core.findBestRecordForSnapshot(snapshot, activeRecords()) };
         const record = match && match.record;
 
         diagnostics.lastClickSnapshot = snapshot;
@@ -705,21 +776,21 @@
               record: null
             };
 
-        if (!record && openFromCopyIdControl(event, snapshot)) {
+        if (!record && openFromCopyIdControl(event, snapshot, clickToken)) {
           event.preventDefault();
           event.stopPropagation();
           event.stopImmediatePropagation();
           return;
         }
 
-        if (shouldPreferGraphicDomId(event, snapshot, record) && openFromCopyIdControl(event, snapshot)) {
+        if (shouldPreferGraphicDomId(event, snapshot, record) && openFromCopyIdControl(event, snapshot, clickToken)) {
           event.preventDefault();
           event.stopPropagation();
           event.stopImmediatePropagation();
           return;
         }
 
-        if (!record && !openFromCopyIdControl(event, snapshot)) return;
+        if (!record && !openFromCopyIdControl(event, snapshot, clickToken)) return;
 
         event.preventDefault();
         event.stopPropagation();
@@ -737,7 +808,6 @@
   installFetchHook();
   installClickHandler();
   refreshNetworkResources();
-  setInterval(refreshNetworkResources, 1000);
 
   console.log("[竞品助手] 图文/视频榜单跳转已启动");
 })();

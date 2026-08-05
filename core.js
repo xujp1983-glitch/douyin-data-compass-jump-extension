@@ -170,8 +170,20 @@
     return direct[0].replace(/[),.;]+$/, "");
   }
 
+  function parseDouyinContentUrl(url) {
+    const text = String(url || "");
+    const match = text.match(/^https?:\/\/([^/]+\.)?douyin\.com\/(video|note)\/(\d{12,24})(?:[/?#]|$)/i);
+    if (!match) return null;
+
+    return {
+      kind: match[2].toLowerCase() === "video" ? "video" : "graphic",
+      path: match[2].toLowerCase(),
+      id: match[3]
+    };
+  }
+
   function isDouyinContentUrl(url) {
-    return /^https?:\/\/([^/]+\.)?douyin\.com\/(video|note|discover|share|user|aweme)\b/i.test(url);
+    return Boolean(parseDouyinContentUrl(url));
   }
 
   function clickText(target) {
@@ -238,11 +250,10 @@
   function normalizeDouyinTargetUrl(url, id) {
     if (!url || !/^https?:\/\//i.test(url) || isProbablyImageUrl(url)) return "";
 
-    const text = String(url);
-    const contentId = id || ((text.match(/\/(?:note|video|aweme)\/(\d{12,24})/i) || [])[1]);
-    if (contentId && /\/\/([^/]+\.)?douyin\.com\/(?:note|video|aweme)\//i.test(text)) return text;
+    const parsed = parseDouyinContentUrl(url);
+    if (!parsed || (id && String(id) !== parsed.id)) return "";
 
-    return text;
+    return "https://www.douyin.com/" + parsed.path + "/" + parsed.id;
   }
 
   function collectKeyValues(value, output, depth) {
@@ -467,10 +478,11 @@
     if (!hasDirectRecordSignal(item)) return null;
 
     const candidateUrls = collectCandidateUrls(item);
-    const explicitUrl = candidateUrls.find(isDouyinContentUrl) || "";
-    const kind = guessKind(sourceUrl, item, explicitUrl);
-    const ids = collectIdsForKind(item, kind);
+    const inferredKind = guessKind(sourceUrl, item, "");
+    const ids = collectIdsForKind(item, inferredKind);
     const id = ids[0] || "";
+    const explicitUrl = candidateUrls.find(url => Boolean(normalizeDouyinTargetUrl(url, id))) || "";
+    const kind = guessKind(sourceUrl, item, explicitUrl);
     const target = chooseTarget(sourceUrl, item, kind, id, explicitUrl);
     const targetUrl = target.url;
     const title = firstTextForKeys(item, TITLE_KEYS);
@@ -546,7 +558,7 @@
     for (const href of hrefs) {
       const url = extractHttpUrl(href);
       if (url && isDouyinContentUrl(url) && !isProbablyImageUrl(url)) {
-        return normalizeDouyinTargetUrl(url, "") || url;
+        return normalizeDouyinTargetUrl(url, "");
       }
     }
 
@@ -577,68 +589,22 @@
     const imageKeys = new Set((snapshot.imageUrls || []).map(normalizeImageUrl).filter(Boolean));
     const text = String(snapshot.text || "").replace(/\s+/g, " ");
     const snapshotIds = collectSnapshotIds(snapshot);
-    const candidates = Array.isArray(records) ? records.slice().reverse() : [];
-
-    for (const record of candidates) {
+    const candidates = Array.isArray(records) ? records : [];
+    const idMatch = uniqueRecord(candidates.filter(record => {
       const recordIds = new Set((record.ids || [record.id]).filter(Boolean));
-      if (snapshotIds.some(id => recordIds.has(id))) {
-        return {
-          reason: "id",
-          record
-        };
-      }
-    }
+      return snapshotIds.some(id => recordIds.has(id));
+    }));
+    if (idMatch) return { reason: "id", record: idMatch };
 
-    for (const record of candidates) {
-      if (record.imageKeys && record.imageKeys.some(image => imageKeys.has(image))) {
-        return {
-          reason: "image",
-          record
-        };
-      }
-    }
+    const imageMatch = uniqueRecord(candidates.filter(record => (
+      record.imageKeys && record.imageKeys.some(image => imageKeys.has(image))
+    )));
+    if (imageMatch) return { reason: "image", record: imageMatch };
 
-    for (const record of candidates) {
-      if (titleMatchesSnapshot(record.title, text)) {
-        return {
-          reason: "title",
-          record
-        };
-      }
-    }
-
-    const directGraphicRecord = graphicRecordFromSnapshotIds(snapshot, snapshotIds);
-
-    if (directGraphicRecord) {
-      return {
-        reason: "snapshot_graphic_id",
-        record: directGraphicRecord
-      };
-    }
+    const titleMatch = uniqueRecord(candidates.filter(record => titleMatchesSnapshot(record.title, text)));
+    if (titleMatch) return { reason: "title", record: titleMatch };
 
     return null;
-  }
-
-  function graphicRecordFromSnapshotIds(snapshot, snapshotIds) {
-    const text = String(snapshot && snapshot.text || "");
-    if (!/(图文\s*ID|点击复制图文|\/note\/|note|article|image[_-]?text|graphic|photo)/i.test(text)) return null;
-
-    const id = (snapshotIds || []).find(value => /^\d{12,24}$/.test(String(value || "")));
-    if (!id) return null;
-
-    return {
-      kind: "graphic",
-      id,
-      ids: [id],
-      title: "",
-      targetUrl: douyinNoteUrlFromId(id),
-      candidateUrls: [],
-      targetDecision: {
-        reason: "snapshot_graphic_id_note_fallback"
-      },
-      imageKeys: [],
-      sourceUrl: ""
-    };
   }
 
   function normalizeMatchText(value) {
@@ -654,7 +620,28 @@
 
     if (normalizedTitle.length < 4 || !normalizedText) return false;
     if (normalizedText.includes(normalizedTitle)) return true;
-    return false;
+    if (!/[.。…]/.test(String(snapshotText || ""))) return false;
+
+    const rawText = String(snapshotText || "");
+    const segments = rawText
+      .split(/[.。…]+/)
+      .map(normalizeMatchText)
+      .filter(segment => segment.length >= 8);
+    const rawPrefix = rawText.split(/[.。…]+/)[0] || "";
+    const taggedPrefix = (rawPrefix.match(/#[^.。…]+$/) || [])[0] || "";
+    const prefix = normalizeMatchText(taggedPrefix) || segments[0] || "";
+    const suffix = segments.length > 1 ? segments[segments.length - 1] : "";
+
+    return Boolean(prefix && normalizedTitle.startsWith(prefix))
+      || Boolean(suffix && normalizedTitle.endsWith(suffix));
+  }
+
+  function uniqueRecord(records) {
+    const byTarget = new Map();
+    records.forEach(record => {
+      if (record && record.targetUrl) byTarget.set(record.targetUrl, record);
+    });
+    return byTarget.size === 1 ? byTarget.values().next().value : null;
   }
 
   function collectSnapshotIds(snapshot) {
