@@ -204,7 +204,7 @@ tests.push((async () => {
   await flush();
   await new Promise(resolve => setTimeout(resolve, 60));
 
-  assert.equal(firstCopyClicks, 0, "the second click must cancel the first copy poll");
+  assert.equal(firstCopyClicks, 1, "the first copy runs inside its user gesture");
   assert.equal(secondCopyClicks, 1);
   assert.equal(harness.pendingWindows[0].closed, true, "the cancelled click must not leave a blank tab open");
   assert.equal(harness.context.window.__doudianJumpAssistant.getState().lastOpenUrl, "https://www.douyin.com/note/7322222222222222222");
@@ -234,6 +234,29 @@ tests.push((async () => {
   await flush();
 
   assert.equal(cloneCount, 0, "non-ranking API responses must not be cloned");
+})());
+
+tests.push((async () => {
+  const harness = createHarness();
+  let insideUserClick = false;
+  let copiedDuringUserClick = false;
+  const target = makeElement("图文标题", { isContent: true });
+  const copy = makeElement("点击复制图文 ID", {
+    click() {
+      copiedDuringUserClick = insideUserClick;
+      harness.setClipboard("7333333333333333333");
+    }
+  });
+  const row = makeRow(copy, target);
+  copy.parentElement = row;
+  target.closest = selector => selector.includes("tr") ? row : (selector.includes("img,video,picture") ? target : null);
+
+  insideUserClick = true;
+  harness.click(target);
+  insideUserClick = false;
+  await flush();
+
+  assert.equal(copiedDuringUserClick, true, "copy must run synchronously while the user gesture is active");
 })());
 
 Promise.all(tests).then(() => {

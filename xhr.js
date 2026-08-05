@@ -682,6 +682,15 @@
     const text = String((snapshot && snapshot.text) || "");
     if (!/图文|note|article|graphic|image[_-]?text|photo/i.test(text)) return false;
 
+    diagnostics.lastMatch = { reason: "pending_dom_copy_id", record: null };
+    const clipboardBeforePromise = readClipboardText();
+    internalClick = true;
+    try {
+      copyElement.click();
+    } finally {
+      internalClick = false;
+    }
+
     let pendingWindow = null;
     try {
       pendingWindow = window.open("", "_blank");
@@ -690,18 +699,11 @@
     }
     state.pendingWindow = pendingWindow;
 
-    diagnostics.lastMatch = { reason: "pending_dom_copy_id", record: null };
-    readClipboardText().then(clipboardBefore => {
+    Promise.race([
+      clipboardBeforePromise,
+      new Promise(resolve => setTimeout(() => resolve(""), 120))
+    ]).then(clipboardBefore => {
       if (clickToken !== state.clickToken) return;
-      internalClick = true;
-      try {
-        copyElement.click();
-      } finally {
-        setTimeout(() => {
-          internalClick = false;
-        }, 0);
-      }
-
       pollGraphicIdAfterCopy(clickToken, Date.now() + 1800, clipboardBefore, id => {
         if (clickToken !== state.clickToken) return;
         if (!id) {
