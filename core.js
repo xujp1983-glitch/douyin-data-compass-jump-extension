@@ -654,18 +654,6 @@
 
     if (normalizedTitle.length < 4 || !normalizedText) return false;
     if (normalizedText.includes(normalizedTitle)) return true;
-
-    const prefix = normalizedTitle.slice(0, Math.min(10, normalizedTitle.length));
-    if (prefix.length >= 4 && normalizedText.includes(prefix)) return true;
-
-    for (let size = Math.min(16, normalizedTitle.length); size >= 6; size -= 1) {
-      for (let start = 0; start + size <= normalizedTitle.length; start += 1) {
-        if (normalizedText.includes(normalizedTitle.slice(start, start + size))) {
-          return true;
-        }
-      }
-    }
-
     return false;
   }
 

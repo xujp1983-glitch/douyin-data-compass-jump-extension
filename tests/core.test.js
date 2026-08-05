@@ -334,6 +334,28 @@ const realShapeGraphicPayload = {
 }
 
 {
+  const staleRecord = {
+    kind: "video",
+    id: "7610000000000000001",
+    ids: ["7610000000000000001"],
+    title: "图文榜单上一条视频跳转地址",
+    targetUrl: "https://www.douyin.com/video/7610000000000000001",
+    imageKeys: []
+  };
+  const match = core.explainMatchForSnapshot(
+    {
+      hrefs: [],
+      imageUrls: [],
+      ids: [],
+      text: "图文榜单上一条视频"
+    },
+    [staleRecord]
+  );
+
+  assert.equal(match, null);
+}
+
+{
   assert.equal(core.classifyJumpIntent({
     closest(selector) {
       return selector.includes("a[href]")
@@ -431,7 +453,7 @@ const realShapeGraphicPayload = {
     {
       hrefs: [],
       imageUrls: [],
-      ids: [],
+      ids: ["7344444444444444444"],
       text: "排名 1 #玛朵缇狸红野樱 不愧是男神收割... Noctis 1452960277 成交金额"
     },
     records
