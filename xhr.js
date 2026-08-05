@@ -17,6 +17,7 @@
     activeGeneration: 0,
     requestGeneration: 0,
     clickToken: 0,
+    clipboardCapture: null,
     installingHooks: false,
     maxContexts: 12
   };
@@ -543,6 +544,41 @@
     diagnostics.hookHealth.response = "active";
   }
 
+  function consumeClipboardWrite(value) {
+    const capture = state.clipboardCapture;
+    if (!capture) return;
+    if (capture.clickToken !== state.clickToken || Date.now() > capture.deadline) {
+      if (state.clipboardCapture === capture) state.clipboardCapture = null;
+      return;
+    }
+
+    const id = extractGraphicIdFromText(value) || extractLongIdFromText(value);
+    if (!id) return;
+
+    state.clipboardCapture = null;
+    capture.onId(id);
+  }
+
+  function installClipboardWriteHook() {
+    const clipboard = navigator.clipboard;
+    if (!clipboard || typeof clipboard.writeText !== "function") return;
+    if (clipboard.writeText.__doudianJumpHook === "clipboard-write") return;
+
+    const originalWriteText = clipboard.writeText;
+    const hookedWriteText = function (value) {
+      consumeClipboardWrite(value);
+      return originalWriteText.apply(this, arguments);
+    };
+    hookedWriteText.__doudianJumpHook = "clipboard-write";
+
+    try {
+      clipboard.writeText = hookedWriteText;
+      diagnostics.hookHealth.clipboardWrite = "active";
+    } catch (_err) {
+      diagnostics.hookHealth.clipboardWrite = "unavailable";
+    }
+  }
+
   function guardWritableMethod(target, name, marker) {
     if (!target || target[marker]) return;
     const descriptor = Object.getOwnPropertyDescriptor(target, name);
@@ -580,6 +616,7 @@
       installXhrHook();
       installFetchHook();
       installResponseBodyHook();
+      installClipboardWriteHook();
     } finally {
       state.installingHooks = false;
     }
@@ -767,6 +804,28 @@
     if (!/图文|note|article|graphic|image[_-]?text|photo/i.test(text)) return false;
 
     diagnostics.lastMatch = { reason: "pending_dom_copy_id", record: null };
+    let completed = false;
+    const finishWithId = (id, reason) => {
+      if (completed || clickToken !== state.clickToken) return;
+      completed = true;
+      if (state.clipboardCapture && state.clipboardCapture.clickToken === clickToken) {
+        state.clipboardCapture = null;
+      }
+
+      const record = recordFromGraphicId(id, reason);
+      diagnostics.lastMatch = { reason, record: summariseRecord(record) };
+      openTarget(record);
+      console.log("[竞品助手] 通过页面图文ID打开链接:", record.targetUrl);
+    };
+
+    state.clipboardCapture = {
+      clickToken,
+      deadline: Date.now() + 1800,
+      onId(id) {
+        finishWithId(id, "dom_copy_write_id");
+      }
+    };
+
     const clipboardBeforePromise = readClipboardText();
     internalClick = true;
     try {
@@ -779,18 +838,18 @@
       clipboardBeforePromise,
       new Promise(resolve => setTimeout(() => resolve(""), 120))
     ]).then(clipboardBefore => {
-      if (clickToken !== state.clickToken) return;
+      if (completed || clickToken !== state.clickToken) return;
       pollGraphicIdAfterCopy(clickToken, Date.now() + 1800, clipboardBefore, id => {
-        if (clickToken !== state.clickToken) return;
+        if (completed || clickToken !== state.clickToken) return;
         if (!id) {
+          if (state.clipboardCapture && state.clipboardCapture.clickToken === clickToken) {
+            state.clipboardCapture = null;
+          }
           diagnostics.lastMatch = { reason: "dom_copy_id_not_found", record: null };
           return;
         }
 
-        const record = recordFromGraphicId(id, "dom_copy_id_note_fallback");
-        diagnostics.lastMatch = { reason: "dom_copy_id", record: summariseRecord(record) };
-        openTarget(record);
-        console.log("[竞品助手] 通过页面图文ID打开链接:", record.targetUrl);
+        finishWithId(id, "dom_copy_id");
       });
     });
 

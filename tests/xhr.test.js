@@ -74,6 +74,7 @@ function createHarness() {
   const listeners = {};
   const requests = [];
   const pendingWindows = [];
+  const clipboardWrites = [];
   let clipboard = "old clipboard";
   class ResponseMock {
     constructor(url, payload) {
@@ -133,7 +134,15 @@ function createHarness() {
     XMLHttpRequest: XMLHttpRequestMock,
     URL,
     URLSearchParams,
-    navigator: { clipboard: { readText: () => Promise.resolve(clipboard) } },
+    navigator: {
+      clipboard: {
+        readText: () => Promise.resolve(clipboard),
+        writeText(value) {
+          clipboardWrites.push(String(value));
+          return Promise.reject(new Error("NotAllowedError: Document is not focused"));
+        }
+      }
+    },
     performance: { getEntriesByType: () => [] },
     FormData: class FormData {},
     setTimeout,
@@ -164,6 +173,10 @@ function createHarness() {
     requests,
     fetchBeforeHook,
     pendingWindows,
+    clipboardWrites,
+    writeClipboard(value) {
+      return context.navigator.clipboard.writeText(value).catch(() => {});
+    },
     setClipboard(value) {
       clipboard = value;
     }
@@ -219,6 +232,74 @@ tests.push((async () => {
   await flush();
 
   assert.equal(harness.pendingWindows.length, 0, "must not create an about:blank tab before a verified graphic ID exists");
+})());
+
+tests.push((async () => {
+  const harness = createHarness();
+  const target = makeElement("图文标题", { isContent: true });
+  const copy = makeElement("点击复制图文 ID", {
+    click() {
+      harness.writeClipboard("7665985628362263739");
+    }
+  });
+  const row = makeRow(copy, target);
+  copy.parentElement = row;
+  target.closest = selector => selector.includes("tr") ? row : (selector.includes("img,video,picture") ? target : null);
+
+  harness.click(target);
+  await flush();
+
+  assert.deepEqual(harness.clipboardWrites, ["7665985628362263739"]);
+  assert.equal(harness.pendingWindows.length, 1, "the current row writeText ID must open exactly one note");
+  assert.equal(harness.pendingWindows[0].url, "https://www.douyin.com/note/7665985628362263739");
+})());
+
+tests.push((async () => {
+  const harness = createHarness();
+  const firstTarget = makeElement("图文标题一", { isContent: true });
+  const secondTarget = makeElement("图文标题二", { isContent: true });
+  const firstCopy = makeElement("点击复制图文 ID", {
+    click() {
+      setTimeout(() => harness.writeClipboard("7311111111111111111"), 30);
+    }
+  });
+  const secondCopy = makeElement("点击复制图文 ID", {
+    click() {
+      harness.writeClipboard("7322222222222222222");
+    }
+  });
+  const firstRow = makeRow(firstCopy, firstTarget);
+  const secondRow = makeRow(secondCopy, secondTarget);
+  firstCopy.parentElement = firstRow;
+  secondCopy.parentElement = secondRow;
+  firstTarget.closest = selector => selector.includes("tr") ? firstRow : (selector.includes("img,video,picture") ? firstTarget : null);
+  secondTarget.closest = selector => selector.includes("tr") ? secondRow : (selector.includes("img,video,picture") ? secondTarget : null);
+
+  harness.click(firstTarget);
+  harness.click(secondTarget);
+  await new Promise(resolve => setTimeout(resolve, 70));
+
+  assert.deepEqual(harness.clipboardWrites, ["7322222222222222222", "7311111111111111111"]);
+  assert.equal(harness.pendingWindows.length, 1, "a delayed write from the cancelled click must be ignored");
+  assert.equal(harness.pendingWindows[0].url, "https://www.douyin.com/note/7322222222222222222");
+})());
+
+tests.push((async () => {
+  const harness = createHarness();
+  const target = makeElement("图文标题", { isContent: true });
+  const copy = makeElement("点击复制图文 ID", {
+    click() {
+      harness.writeClipboard("作者名称 12345678901");
+    }
+  });
+  const row = makeRow(copy, target);
+  copy.parentElement = row;
+  target.closest = selector => selector.includes("tr") ? row : (selector.includes("img,video,picture") ? target : null);
+
+  harness.click(target);
+  await flush();
+
+  assert.equal(harness.pendingWindows.length, 0, "non-work clipboard writes must never open a page");
 })());
 
 tests.push((async () => {
