@@ -55,7 +55,8 @@
     "videotitle",
     "articletitle",
     "graphictitle",
-    "contenttitle"
+    "contenttitle",
+    "arctvideo"
   ]);
 
   const ID_KEYS = new Set([
@@ -424,6 +425,7 @@
     const hasGraphicSignal = /\/note\/|image[_-]?text|graphic|article|note|photo|atlas|图文|图片/.test(haystack);
     const hasVideoSignal = /\/video\/|video|短视频|视频/.test(haystack);
 
+    if (/artc_video|artcvideo/.test(haystack)) return "graphic";
     if (strongVideoSignal) return "video";
     if (hasGraphicSignal) return "graphic";
     if (hasVideoSignal) return "video";
@@ -460,7 +462,7 @@
       };
     }
 
-    if (kind === "video" || hasStrongVideoSignal(sourceUrl, item)) {
+    if (kind === "video" || (hasStrongVideoSignal(sourceUrl, item) && !/artc_video|artcvideo/i.test(String(sourceUrl || "")))) {
       return {
         url: douyinVideoUrlFromId(id),
         decision: {

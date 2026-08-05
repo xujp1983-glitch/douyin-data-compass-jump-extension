@@ -531,4 +531,21 @@ const realShapeGraphicPayload = {
   assert.equal(match, null);
 }
 
+{
+  const records = core.extractRecordsFromResponse(
+    "/compass_api/shop/video/artc_video/rank",
+    {
+      data: {
+        GetArtcVideoRank: [{
+          item_id: "7344444444444444444",
+          arct_video: "图文榜单作品",
+          cell_type: "article"
+        }]
+      }
+    }
+  );
+
+  assert.equal(records[0].targetUrl, "https://www.douyin.com/note/7344444444444444444");
+}
+
 console.log("core tests passed");

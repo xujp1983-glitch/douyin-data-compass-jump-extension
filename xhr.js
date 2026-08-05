@@ -354,7 +354,11 @@
     if (!trimmed || (trimmed[0] !== "{" && trimmed[0] !== "[")) return;
 
     try {
-      parsePayload(meta, JSON.parse(trimmed));
+      const losslessIds = trimmed.replace(
+        /("(?:item|aweme|note|article|content|video)[_-]?id"\s*:\s*)(\d{12,24})(?=\s*[,}])/gi,
+        "$1\"$2\""
+      );
+      parsePayload(meta, JSON.parse(losslessIds));
     } catch (_err) {
       // Ignore non-JSON responses.
     }
@@ -429,19 +433,23 @@
         const contentLength = this.getResponseHeader && this.getResponseHeader("content-length");
         if (!isSuccessfulJsonResponse(meta, contentType, contentLength)) return;
         try {
+          if (typeof this.responseText === "string" && this.responseText) {
+            parseResponse(meta, this.responseText);
+            return;
+          }
+        } catch (_err) {
+          // Fall through to parsed responses when raw responseText is unavailable.
+        }
+
+        try {
           if (this.response && typeof this.response === "object") {
             parsePayload(meta, this.response);
             return;
           }
         } catch (_err) {
-          // Fall through to responseText for text-like responses.
+          // Keep the page request flow untouched if the response body is inaccessible.
         }
 
-        try {
-          parseResponse(meta, this.responseText);
-        } catch (_err) {
-          // Keep the page request flow untouched even if parsing fails.
-        }
       });
 
       return currentSend.apply(this, arguments);
