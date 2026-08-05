@@ -444,6 +444,21 @@ const realShapeGraphicPayload = {
 }
 
 {
+  const copyControl = {
+    innerText: "",
+    textContent: "",
+    getAttribute(name) {
+      return name === "title" ? "点击复制 ID" : null;
+    },
+    closest(selector) {
+      return selector.includes("img,video,picture") ? this : null;
+    }
+  };
+
+  assert.equal(core.classifyJumpIntent(copyControl), "ignore");
+}
+
+{
   const records = core.extractRecordsFromResponse(
     "/compass_api/shop/content/image_text_direct_trade/board_list",
     realShapeGraphicPayload

@@ -4,11 +4,11 @@
 
 ## 首次安装
 
-1. 解压 `创新跳转插件-v0.0.7.zip`，不要直接选择 ZIP 文件。
+1. 解压 `创新跳转插件-v0.0.10.zip`，不要直接选择 ZIP 文件。
 2. 在 Chrome 地址栏打开 `chrome://extensions/`，或在 Edge 地址栏打开 `edge://extensions/`。
 3. 打开右上角的“开发者模式”。
 4. 点击“加载已解压的扩展程序”。
-5. 选择刚解压出的 `innovation-jump-plugin-v0.0.7` 文件夹。该文件夹内必须直接看到 `manifest.json`。
+5. 选择刚解压出的 `innovation-jump-plugin-v0.0.10` 文件夹。该文件夹内必须直接看到 `manifest.json`。
 6. 确认“创新跳转插件”处于启用状态，然后刷新已打开的抖音电商罗盘页面。
 
 ## 更新版本

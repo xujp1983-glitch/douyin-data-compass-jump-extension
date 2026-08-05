@@ -17,7 +17,7 @@
     activeGeneration: 0,
     requestGeneration: 0,
     clickToken: 0,
-    pendingWindow: null,
+    installingHooks: false,
     maxContexts: 12
   };
   const MAX_RESPONSE_BYTES = 1500000;
@@ -35,6 +35,7 @@
     recentPayloadStats: [],
     networkResources: [],
     recentBusinessRequests: [],
+    hookHealth: {},
     getState() {
       return {
         version: this.version,
@@ -50,7 +51,8 @@
         bestPayloadStats: this.bestPayloadStats,
         recentPayloadStats: this.recentPayloadStats.slice(),
         networkResources: this.networkResources.slice(),
-        recentBusinessRequests: this.recentBusinessRequests.slice()
+        recentBusinessRequests: this.recentBusinessRequests.slice(),
+        hookHealth: Object.assign({}, this.hookHealth)
       };
     }
   };
@@ -397,23 +399,28 @@
   }
 
   function installXhrHook() {
-    const originalOpen = XMLHttpRequest.prototype.open;
-    const originalSend = XMLHttpRequest.prototype.send;
+    const currentOpen = XMLHttpRequest.prototype.open;
+    const currentSend = XMLHttpRequest.prototype.send;
+    if (currentOpen && currentOpen.__doudianJumpHook === "xhr-open"
+      && currentSend && currentSend.__doudianJumpHook === "xhr-send") {
+      diagnostics.hookHealth.xhr = "active";
+      return;
+    }
 
-    XMLHttpRequest.prototype.open = function () {
+    const hookedOpen = function () {
       this.__doudianJumpMethod = arguments[0] || "GET";
       this.__doudianJumpUrl = arguments[1] || "";
-      return originalOpen.apply(this, arguments);
+      return currentOpen.apply(this, arguments);
     };
 
-    XMLHttpRequest.prototype.send = function () {
+    const hookedSend = function () {
       const meta = {
         url: this.__doudianJumpUrl,
         method: this.__doudianJumpMethod || "GET",
         bodyKeys: summarizeBody(arguments[0])
       };
       if (!beginBusinessRequest(meta, arguments[0])) {
-        return originalSend.apply(this, arguments);
+        return currentSend.apply(this, arguments);
       }
 
       this.addEventListener("loadend", () => {
@@ -437,15 +444,25 @@
         }
       });
 
-      return originalSend.apply(this, arguments);
+      return currentSend.apply(this, arguments);
     };
+
+    hookedOpen.__doudianJumpHook = "xhr-open";
+    hookedSend.__doudianJumpHook = "xhr-send";
+    XMLHttpRequest.prototype.open = hookedOpen;
+    XMLHttpRequest.prototype.send = hookedSend;
+    diagnostics.hookHealth.xhr = "active";
   }
 
   function installFetchHook() {
-    const originalFetch = window.fetch;
-    if (typeof originalFetch !== "function") return;
+    const currentFetch = window.fetch;
+    if (typeof currentFetch !== "function") return;
+    if (currentFetch.__doudianJumpHook === "fetch") {
+      diagnostics.hookHealth.fetch = "active";
+      return;
+    }
 
-    window.fetch = function () {
+    const hookedFetch = function () {
       const args = arguments;
       const requestMeta = {
         url: requestUrlFromFetchArgs(args),
@@ -454,10 +471,10 @@
       };
       const requestBody = requestBodyFromFetchArgs(args);
       if (!beginBusinessRequest(requestMeta, requestBody)) {
-        return originalFetch.apply(this, args);
+        return currentFetch.apply(this, args);
       }
 
-      return originalFetch.apply(this, args).then(response => {
+      return currentFetch.apply(this, args).then(response => {
         requestMeta.status = response.status;
         const contentType = response.headers && response.headers.get && response.headers.get("content-type");
         const contentLength = response.headers && response.headers.get && response.headers.get("content-length");
@@ -473,6 +490,91 @@
         return response;
       });
     };
+    hookedFetch.__doudianJumpHook = "fetch";
+    window.fetch = hookedFetch;
+    diagnostics.hookHealth.fetch = "active";
+  }
+
+  function responseMeta(response) {
+    const meta = {
+      url: String((response && response.url) || ""),
+      method: "GET",
+      bodyKeys: "",
+      status: response && response.status
+    };
+    return beginBusinessRequest(meta, undefined) ? meta : null;
+  }
+
+  function installResponseBodyHook() {
+    if (typeof Response === "undefined" || !Response.prototype) return;
+
+    ["json", "text"].forEach(method => {
+      const original = Response.prototype[method];
+      if (typeof original !== "function") return;
+      if (original.__doudianJumpHook === "response-" + method) return;
+
+      const hookedResponseMethod = function () {
+        const response = this;
+        const meta = responseMeta(response);
+        const result = original.apply(response, arguments);
+        if (!meta || !result || typeof result.then !== "function") return result;
+
+        return result.then(payload => {
+          const contentType = response.headers && response.headers.get && response.headers.get("content-type");
+          const contentLength = response.headers && response.headers.get && response.headers.get("content-length");
+          if (isSuccessfulJsonResponse(meta, contentType, contentLength)) {
+            if (method === "json") parsePayload(meta, payload);
+            else parseResponse(meta, payload);
+          }
+          return payload;
+        });
+      };
+      hookedResponseMethod.__doudianJumpHook = "response-" + method;
+      Response.prototype[method] = hookedResponseMethod;
+    });
+    diagnostics.hookHealth.response = "active";
+  }
+
+  function guardWritableMethod(target, name, marker) {
+    if (!target || target[marker]) return;
+    const descriptor = Object.getOwnPropertyDescriptor(target, name);
+    if (descriptor && !descriptor.configurable) return;
+
+    let current = target[name];
+    try {
+      Object.defineProperty(target, name, {
+        configurable: true,
+        enumerable: descriptor ? descriptor.enumerable : true,
+        get() {
+          return current;
+        },
+        set(next) {
+          current = next;
+          if (!state.installingHooks) installHooks();
+        }
+      });
+      Object.defineProperty(target, marker, { value: true, configurable: true });
+    } catch (_err) {
+      // Keep the initial hook even when a browser-owned property cannot be guarded.
+    }
+  }
+
+  function installHookGuards() {
+    guardWritableMethod(window, "fetch", "__doudianJumpFetchGuard");
+    guardWritableMethod(XMLHttpRequest.prototype, "open", "__doudianJumpXhrOpenGuard");
+    guardWritableMethod(XMLHttpRequest.prototype, "send", "__doudianJumpXhrSendGuard");
+  }
+
+  function installHooks() {
+    if (state.installingHooks) return;
+    state.installingHooks = true;
+    try {
+      installXhrHook();
+      installFetchHook();
+      installResponseBodyHook();
+    } finally {
+      state.installingHooks = false;
+    }
   }
 
   function openTarget(record) {
@@ -608,22 +710,6 @@
     return "";
   }
 
-  function navigatePendingWindow(pendingWindow, record) {
-    diagnostics.lastOpenUrl = record.targetUrl;
-
-    if (pendingWindow && !pendingWindow.closed) {
-      try {
-        pendingWindow.opener = null;
-      } catch (_err) {
-        // Some browsers disallow changing opener. Navigating the pending tab is still useful.
-      }
-      pendingWindow.location.href = record.targetUrl;
-      return;
-    }
-
-    window.open(record.targetUrl, "_blank", "noopener,noreferrer");
-  }
-
   function readClipboardText() {
     if (!navigator.clipboard || typeof navigator.clipboard.readText !== "function") {
       return Promise.resolve("");
@@ -649,16 +735,6 @@
 
       setTimeout(() => pollGraphicIdAfterCopy(clickToken, deadline, clipboardBefore, onDone), 40);
     });
-  }
-
-  function closePendingWindow() {
-    if (!state.pendingWindow || state.pendingWindow.closed) return;
-    try {
-      state.pendingWindow.close();
-    } catch (_err) {
-      // Ignore popup close failures.
-    }
-    state.pendingWindow = null;
   }
 
   function openFromCopyIdControl(event, snapshot, clickToken) {
@@ -691,14 +767,6 @@
       internalClick = false;
     }
 
-    let pendingWindow = null;
-    try {
-      pendingWindow = window.open("", "_blank");
-    } catch (_err) {
-      pendingWindow = null;
-    }
-    state.pendingWindow = pendingWindow;
-
     Promise.race([
       clipboardBeforePromise,
       new Promise(resolve => setTimeout(() => resolve(""), 120))
@@ -708,21 +776,12 @@
         if (clickToken !== state.clickToken) return;
         if (!id) {
           diagnostics.lastMatch = { reason: "dom_copy_id_not_found", record: null };
-          if (pendingWindow && !pendingWindow.closed) {
-            try {
-              pendingWindow.close();
-            } catch (_err) {
-              // Ignore popup close failures.
-            }
-          }
-          if (state.pendingWindow === pendingWindow) state.pendingWindow = null;
           return;
         }
 
         const record = recordFromGraphicId(id, "dom_copy_id_note_fallback");
         diagnostics.lastMatch = { reason: "dom_copy_id", record: summariseRecord(record) };
-        navigatePendingWindow(pendingWindow, record);
-        if (state.pendingWindow === pendingWindow) state.pendingWindow = null;
+        openTarget(record);
         console.log("[竞品助手] 通过页面图文ID打开链接:", record.targetUrl);
       });
     });
@@ -759,7 +818,6 @@
       event => {
         if (!shouldHandleClick(event)) return;
         const clickToken = ++state.clickToken;
-        closePendingWindow();
 
         const snapshot = core.createSnapshotFromElement(event.target);
         const match = core.explainMatchForSnapshot
@@ -806,8 +864,8 @@
     );
   }
 
-  installXhrHook();
-  installFetchHook();
+  installHookGuards();
+  installHooks();
   installClickHandler();
   refreshNetworkResources();
 

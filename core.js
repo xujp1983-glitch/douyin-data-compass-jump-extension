@@ -221,6 +221,9 @@
     if (!target || !target.closest) return "none";
     if (target.closest(IGNORED_CLICK_SELECTOR)) return "ignore";
 
+    // Copy controls are part of a content row but must retain their own page action.
+    if (/点击复制.*ID|复制.*ID/i.test(clickText(target))) return "ignore";
+
     const link = target.closest("a[href]");
     if (link) {
       const href = String(link.href || (link.getAttribute && link.getAttribute("href")) || "");

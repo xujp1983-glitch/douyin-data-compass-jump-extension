@@ -75,6 +75,26 @@ function createHarness() {
   const requests = [];
   const pendingWindows = [];
   let clipboard = "old clipboard";
+  class ResponseMock {
+    constructor(url, payload) {
+      this.url = url;
+      this.status = 200;
+      this.headers = {
+        get(name) {
+          return name === "content-type" ? "application/json" : "";
+        }
+      };
+      this.payload = payload;
+    }
+
+    json() {
+      return Promise.resolve(this.payload);
+    }
+
+    text() {
+      return Promise.resolve(JSON.stringify(this.payload));
+    }
+  }
   class XMLHttpRequestMock {
     addEventListener() {}
     open() {}
@@ -99,8 +119,8 @@ function createHarness() {
       requests.push(request);
       return request.promise;
     },
-    open() {
-      const pending = { closed: false, location: { href: "" }, close() { this.closed = true; } };
+    open(url) {
+      const pending = { url: String(url || ""), closed: false, location: { href: "" }, close() { this.closed = true; } };
       pendingWindows.push(pending);
       return pending;
     },
@@ -109,6 +129,7 @@ function createHarness() {
   const context = {
     window,
     document,
+    Response: ResponseMock,
     XMLHttpRequest: XMLHttpRequestMock,
     URL,
     URLSearchParams,
@@ -123,6 +144,7 @@ function createHarness() {
   };
   context.globalThis = context;
   window.window = window;
+  const fetchBeforeHook = window.fetch;
   vm.runInNewContext(coreSource, context, { filename: "core.js" });
   window.DoudianJumpCore = context.DoudianJumpCore;
   vm.runInNewContext(xhrSource, context, { filename: "xhr.js" });
@@ -140,6 +162,7 @@ function createHarness() {
       listeners.click(event);
     },
     requests,
+    fetchBeforeHook,
     pendingWindows,
     setClipboard(value) {
       clipboard = value;
@@ -186,6 +209,20 @@ tests.push((async () => {
 
 tests.push((async () => {
   const harness = createHarness();
+  const target = makeElement("图文标题", { isContent: true });
+  const copy = makeElement("点击复制图文 ID");
+  const row = makeRow(copy, target);
+  copy.parentElement = row;
+  target.closest = selector => selector.includes("tr") ? row : (selector.includes("img,video,picture") ? target : null);
+
+  harness.click(target);
+  await flush();
+
+  assert.equal(harness.pendingWindows.length, 0, "must not create an about:blank tab before a verified graphic ID exists");
+})());
+
+tests.push((async () => {
+  const harness = createHarness();
   let firstCopyClicks = 0;
   let secondCopyClicks = 0;
   const firstTarget = makeElement("图文标题一", { isContent: true });
@@ -206,7 +243,8 @@ tests.push((async () => {
 
   assert.equal(firstCopyClicks, 1, "the first copy runs inside its user gesture");
   assert.equal(secondCopyClicks, 1);
-  assert.equal(harness.pendingWindows[0].closed, true, "the cancelled click must not leave a blank tab open");
+  assert.equal(harness.pendingWindows.length, 1, "only the verified second click may open a tab");
+  assert.equal(harness.pendingWindows[0].url, "https://www.douyin.com/note/7322222222222222222");
   assert.equal(harness.context.window.__doudianJumpAssistant.getState().lastOpenUrl, "https://www.douyin.com/note/7322222222222222222");
 })());
 
@@ -223,6 +261,48 @@ tests.push((async () => {
 
   assert.equal(cloneCount, 0, "oversized JSON must not be cloned");
   assert.equal(harness.context.window.__doudianJumpAssistant.getState().parsedRecordCount, 0);
+})());
+
+tests.push((async () => {
+  const harness = createHarness();
+  const request = harness.fetchBeforeHook("/compass_api/shop/content/image_text_direct_trade/board_list");
+  harness.requests[0].resolve(new harness.context.Response(
+    "https://compass.jinritemai.com/compass_api/shop/content/image_text_direct_trade/board_list",
+    { data: { list: [{ item_id: "7344444444444444444", title: "图文作品", item_type: "image_text" }] } }
+  ));
+  const response = await request;
+  await response.json();
+  await flush();
+
+  assert.equal(
+    harness.context.window.__doudianJumpAssistant.getState().records[0].targetUrl,
+    "https://www.douyin.com/note/7344444444444444444",
+    "a cached pre-hook fetch reference must still be captured through Response.json"
+  );
+})());
+
+tests.push((async () => {
+  const harness = createHarness();
+  harness.context.window.fetch = harness.fetchBeforeHook;
+  harness.context.XMLHttpRequest.prototype.open = function () {};
+  harness.context.XMLHttpRequest.prototype.send = function () {};
+
+  assert.equal(harness.context.window.fetch.__doudianJumpHook, "fetch");
+  assert.equal(harness.context.XMLHttpRequest.prototype.open.__doudianJumpHook, "xhr-open");
+  assert.equal(harness.context.XMLHttpRequest.prototype.send.__doudianJumpHook, "xhr-send");
+
+  const request = harness.context.window.fetch("/compass_api/shop/content/image_text_direct_trade/board_list");
+  harness.requests[0].resolve(response({
+    data: { list: [{ item_id: "7355555555555555555", title: "覆盖后图文", item_type: "image_text" }] }
+  }));
+  await request;
+  await flush();
+
+  assert.equal(
+    harness.context.window.__doudianJumpAssistant.getState().records[0].targetUrl,
+    "https://www.douyin.com/note/7355555555555555555",
+    "a site overwrite must be rewrapped before the next graphic ranking request"
+  );
 })());
 
 tests.push((async () => {
