@@ -74,6 +74,7 @@
 
   const GRAPHIC_ID_KEYS = ["noteid", "articleid", "awemeid", "contentid", "itemid", "groupid", "id"];
   const VIDEO_ID_KEYS = ["videoid", "awemeid", "itemid", "id"];
+  const PRODUCT_ID_KEYS = ["productid", "goodsid", "commodityid", "itemid"];
   const LONG_ID_RE = /\b\d{12,24}\b/g;
   const IGNORED_CLICK_SELECTOR = [
     "button",
@@ -251,6 +252,15 @@
     return id ? "https://www.douyin.com/note/" + id : "";
   }
 
+  function productDetailUrlFromId(id) {
+    const value = String(id || "");
+    if (!/^\d{12,24}$/.test(value)) return "";
+
+    return "https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id="
+      + value
+      + "&origin_type=buyin_profile_other";
+  }
+
   function normalizeDouyinTargetUrl(url, id) {
     if (!url || !/^https?:\/\//i.test(url) || isProbablyImageUrl(url)) return "";
 
@@ -352,6 +362,70 @@
     });
 
     return Array.from(new Set(results)).slice(0, 20);
+  }
+
+  function collectProductSubtrees(value, output, depth) {
+    if (!isObject(value) || depth > 7 || output.length > 100) return;
+
+    if (Array.isArray(value)) {
+      value.forEach(child => collectProductSubtrees(child, output, depth + 1));
+      return;
+    }
+
+    Object.keys(value).forEach(key => {
+      const child = value[key];
+      if (!isObject(child)) return;
+
+      if (/(product|goods|commodity)/i.test(normaliseKey(key))) {
+        if (Array.isArray(child)) {
+          child.forEach(item => {
+            if (isObject(item) && !Array.isArray(item)) output.push(item);
+          });
+        } else {
+          output.push(child);
+        }
+      }
+
+      collectProductSubtrees(child, output, depth + 1);
+    });
+  }
+
+  function firstProductId(product) {
+    const pairs = [];
+    collectKeyValues(product, pairs, 0);
+
+    for (const key of PRODUCT_ID_KEYS) {
+      const found = pairs.find(pair => {
+        if (pair.key !== key) return false;
+        return /^\d{12,24}$/.test(asText(pair.value));
+      });
+      if (found) return asText(found.value);
+    }
+
+    return "";
+  }
+
+  function collectAssociatedProducts(item) {
+    const subtrees = [];
+    const byTarget = new Map();
+    collectProductSubtrees(item, subtrees, 0);
+
+    subtrees.forEach(product => {
+      const id = firstProductId(product);
+      const targetUrl = productDetailUrlFromId(id);
+      const imageKeys = collectImageKeys(product);
+      if (!targetUrl || imageKeys.length === 0) return;
+
+      const current = byTarget.get(targetUrl);
+      if (current) {
+        current.imageKeys = Array.from(new Set(current.imageKeys.concat(imageKeys))).slice(0, 20);
+        return;
+      }
+
+      byTarget.set(targetUrl, { id, targetUrl, imageKeys });
+    });
+
+    return Array.from(byTarget.values());
   }
 
   function collectCandidateUrls(item) {
@@ -492,6 +566,7 @@
     const targetUrl = target.url;
     const title = firstTextForKeys(item, TITLE_KEYS);
     const imageKeys = collectImageKeys(item);
+    const products = collectAssociatedProducts(item);
 
     if (!targetUrl) return null;
     if (!explicitUrl && !title) return null;
@@ -506,6 +581,7 @@
       candidateUrls,
       targetDecision: target.decision,
       imageKeys,
+      products,
       sourceUrl: sourceUrl || ""
     };
   }
@@ -547,6 +623,7 @@
     if (record.id) score += 10;
     if (record.title) score += Math.min(record.title.length, 20);
     if (record.imageKeys && record.imageKeys.length > 0) score += 20 + record.imageKeys.length;
+    if (record.products && record.products.length > 0) score += 30 + record.products.length;
     if (record.targetUrl && isDouyinContentUrl(record.targetUrl)) score += 20;
     return score;
   }
@@ -647,6 +724,56 @@
       if (record && record.targetUrl) byTarget.set(record.targetUrl, record);
     });
     return byTarget.size === 1 ? byTarget.values().next().value : null;
+  }
+
+  function uniqueProduct(products) {
+    const byTarget = new Map();
+    products.forEach(product => {
+      if (product && product.targetUrl) byTarget.set(product.targetUrl, product);
+    });
+    return {
+      product: byTarget.size === 1 ? byTarget.values().next().value : null,
+      targetCount: byTarget.size
+    };
+  }
+
+  function productsMatchingImage(records, imageUrl) {
+    const normalizedImage = normalizeImageUrl(imageUrl);
+    if (!normalizedImage) return [];
+
+    const matches = [];
+    records.forEach(record => {
+      (record && record.products || []).forEach(product => {
+        if ((product.imageKeys || []).some(image => normalizeImageUrl(image) === normalizedImage)) {
+          matches.push(product);
+        }
+      });
+    });
+    return matches;
+  }
+
+  function explainProductMatchForSnapshot(clickedImageUrl, snapshot, records) {
+    const normalizedImage = normalizeImageUrl(clickedImageUrl);
+    const candidates = Array.isArray(records) ? records : [];
+    if (!normalizedImage) return { reason: "product_image_missing", product: null };
+
+    const contentMatch = explainMatchForSnapshot(snapshot || {}, candidates);
+    if (contentMatch && contentMatch.record) {
+      const scoped = uniqueProduct(productsMatchingImage([contentMatch.record], normalizedImage));
+      if (scoped.product) return { reason: "content_product_image", product: scoped.product };
+      if (scoped.targetCount > 1) return { reason: "product_match_ambiguous", product: null };
+      return { reason: "product_image_mismatch", product: null };
+    }
+
+    const fallback = uniqueProduct(productsMatchingImage(candidates, normalizedImage));
+    if (fallback.product) return { reason: "unique_product_image", product: fallback.product };
+    if (fallback.targetCount > 1) return { reason: "product_match_ambiguous", product: null };
+
+    const hasProducts = candidates.some(record => record && record.products && record.products.length > 0);
+    return {
+      reason: hasProducts ? "product_image_mismatch" : "product_id_missing",
+      product: null
+    };
   }
 
   function collectSnapshotIds(snapshot) {
@@ -755,6 +882,7 @@
     extractRecordsFromResponse,
     findBestRecordForSnapshot,
     explainMatchForSnapshot,
+    explainProductMatchForSnapshot,
     createSnapshotFromElement,
     isDouyinContentUrl,
     classifyJumpIntent,

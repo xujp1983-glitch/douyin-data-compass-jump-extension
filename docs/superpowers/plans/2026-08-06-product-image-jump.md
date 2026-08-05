@@ -33,7 +33,7 @@
 - Produces: `explainProductMatchForSnapshot(clickedImageUrl, rowSnapshot, records)` returning `{ reason, product }`.
 - Consumes: existing `normalizeImageUrl`, `explainMatchForSnapshot`, and request-scoped record arrays.
 
-- [ ] **Step 1: Add failing extraction and URL tests**
+- [x] **Step 1: Add failing extraction and URL tests**
 
 Add a real-shaped ranking row fixture with separate content and product subtrees:
 
@@ -71,13 +71,13 @@ assert.deepEqual(record.products, [{
 
 Add rejection assertions proving the content `item_id` is never used as a product ID and 11-digit/25-digit product IDs produce `products: []`.
 
-- [ ] **Step 2: Run the core test and verify RED**
+- [x] **Step 2: Run the core test and verify RED**
 
 Run: `node tests/core.test.js`
 
 Expected: FAIL because records do not expose `products` or canonical Haohuo targets.
 
-- [ ] **Step 3: Implement product-scoped extraction**
+- [x] **Step 3: Implement product-scoped extraction**
 
 Add canonical construction and bounded product-subtree collection:
 
@@ -109,7 +109,7 @@ function collectProductSubtrees(value, output, depth) {
 
 For each verified subtree, select the first valid explicit product ID, collect image keys only from that subtree, require at least one image, build the canonical target, dedupe by target URL, and attach `products` in `makeRecord`. Increase `recordCompletenessScore` when product candidates exist so the row-level record wins over a duplicate nested content record.
 
-- [ ] **Step 4: Add failing unique-match and ambiguity tests**
+- [x] **Step 4: Add failing unique-match and ambiguity tests**
 
 Test the public interface:
 
@@ -133,17 +133,17 @@ Also assert:
 - one clicked image mapped to two different product IDs returns `{ reason: "product_match_ambiguous", product: null }`;
 - a row content match whose product image differs returns `{ reason: "product_image_mismatch", product: null }`.
 
-- [ ] **Step 5: Run the core test and verify RED**
+- [x] **Step 5: Run the core test and verify RED**
 
 Run: `node tests/core.test.js`
 
 Expected: FAIL because `explainProductMatchForSnapshot` does not exist.
 
-- [ ] **Step 6: Implement deterministic product matching**
+- [x] **Step 6: Implement deterministic product matching**
 
 Normalize the clicked image, first identify the current content record with `explainMatchForSnapshot`, then require a matching product image in that record. If content matching fails, flatten products from active records and accept only one unique target for the clicked image. Return explicit failure reasons for missing image, mismatch, and ambiguity.
 
-- [ ] **Step 7: Run focused tests and verify GREEN**
+- [x] **Step 7: Run focused tests and verify GREEN**
 
 Run: `node tests/core.test.js`
 
@@ -328,4 +328,3 @@ git status --short
 ```
 
 Expected: tag audit passes, SHA-256 is recorded, and the worktree is clean.
-

@@ -548,4 +548,142 @@ const realShapeGraphicPayload = {
   assert.equal(records[0].targetUrl, "https://www.douyin.com/note/7344444444444444444");
 }
 
+const productGraphicPayload = {
+  data: {
+    rank_list: [{
+      content_info: {
+        item_type: "photo",
+        item_base_info: {
+          item_id: "7665985628362263739",
+          item_title: "即食板栗仁",
+          item_cover: "https://p6-compass-sign.byteimg.com/work.webp"
+        }
+      },
+      product_info: {
+        product_id: "3815426820988338493",
+        product_image: "https://p3-aio.ecombdimg.com/chestnut.webp"
+      }
+    }]
+  }
+};
+
+{
+  const records = core.extractRecordsFromResponse(
+    "/compass_api/shop/content/image_text_direct_trade/board_list",
+    productGraphicPayload
+  );
+
+  assert.equal(records.length, 1);
+  assert.deepEqual(records[0].products, [{
+    id: "3815426820988338493",
+    targetUrl: "https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id=3815426820988338493&origin_type=buyin_profile_other",
+    imageKeys: ["https://p3-aio.ecombdimg.com/chestnut.webp"]
+  }]);
+}
+
+{
+  ["12345678901", "1234567890123456789012345"].forEach(productId => {
+    const records = core.extractRecordsFromResponse(
+      "/compass_api/shop/content/image_text_direct_trade/board_list",
+      {
+        data: {
+          rank_list: [{
+            content_info: {
+              item_type: "photo",
+              item_base_info: {
+                item_id: "7665985628362263739",
+                item_title: "商品 ID 长度校验",
+                item_cover: "https://p6-compass-sign.byteimg.com/work.webp"
+              }
+            },
+            product_info: {
+              product_id: productId,
+              product_image: "https://p3-aio.ecombdimg.com/invalid.webp"
+            }
+          }]
+        }
+      }
+    );
+
+    assert.deepEqual(records[0].products, []);
+  });
+
+  const contentIdOnly = core.extractRecordsFromResponse(
+    "/compass_api/shop/content/image_text_direct_trade/board_list",
+    {
+      data: {
+        rank_list: [{
+          content_info: {
+            item_type: "photo",
+            item_base_info: {
+              item_id: "7665985628362263739",
+              item_title: "作品 ID 不能当商品 ID",
+              item_cover: "https://p6-compass-sign.byteimg.com/work.webp"
+            }
+          },
+          product_info: {
+            product_image: "https://p3-aio.ecombdimg.com/missing-id.webp"
+          }
+        }]
+      }
+    }
+  );
+
+  assert.deepEqual(contentIdOnly[0].products, []);
+}
+
+{
+  const [record] = core.extractRecordsFromResponse(
+    "/compass_api/shop/content/image_text_direct_trade/board_list",
+    productGraphicPayload
+  );
+  const snapshot = {
+    hrefs: [],
+    imageUrls: ["https://p6-compass-sign.byteimg.com/work.webp?from=dom"],
+    ids: [],
+    text: "排名 1 即食板栗仁 成交金额"
+  };
+  const match = core.explainProductMatchForSnapshot(
+    "https://p3-aio.ecombdimg.com/chestnut.webp?from=dom",
+    snapshot,
+    [record]
+  );
+
+  assert.equal(match.reason, "content_product_image");
+  assert.equal(match.product.id, "3815426820988338493");
+
+  const duplicateSameTarget = core.explainProductMatchForSnapshot(
+    "https://p3-aio.ecombdimg.com/chestnut.webp",
+    { hrefs: [], imageUrls: [], ids: [], text: "无内容匹配" },
+    [record, Object.assign({}, record, { id: "7665985628362263740", title: "另一作品" })]
+  );
+  assert.equal(duplicateSameTarget.product.id, "3815426820988338493");
+
+  const conflictingRecord = Object.assign({}, record, {
+    id: "7665985628362263741",
+    title: "冲突商品",
+    targetUrl: "https://www.douyin.com/note/7665985628362263741",
+    products: [{
+      id: "3815426820988338494",
+      targetUrl: "https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id=3815426820988338494&origin_type=buyin_profile_other",
+      imageKeys: ["https://p3-aio.ecombdimg.com/chestnut.webp"]
+    }]
+  });
+  const ambiguous = core.explainProductMatchForSnapshot(
+    "https://p3-aio.ecombdimg.com/chestnut.webp",
+    { hrefs: [], imageUrls: [], ids: [], text: "无内容匹配" },
+    [record, conflictingRecord]
+  );
+  assert.equal(ambiguous.reason, "product_match_ambiguous");
+  assert.equal(ambiguous.product, null);
+
+  const mismatchedImage = core.explainProductMatchForSnapshot(
+    "https://p3-aio.ecombdimg.com/other.webp",
+    snapshot,
+    [record]
+  );
+  assert.equal(mismatchedImage.reason, "product_image_mismatch");
+  assert.equal(mismatchedImage.product, null);
+}
+
 console.log("core tests passed");
