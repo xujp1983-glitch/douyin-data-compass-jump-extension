@@ -30,6 +30,7 @@
     records: [],
     lastClickSnapshot: null,
     lastMatch: null,
+    lastProductMatch: null,
     lastOpenUrl: "",
     lastPayloadStats: null,
     bestPayloadStats: null,
@@ -47,6 +48,7 @@
         activeGeneration: state.activeGeneration,
         lastClickSnapshot: this.lastClickSnapshot,
         lastMatch: this.lastMatch,
+        lastProductMatch: this.lastProductMatch,
         lastOpenUrl: this.lastOpenUrl,
         lastPayloadStats: this.lastPayloadStats,
         bestPayloadStats: this.bestPayloadStats,
@@ -196,7 +198,17 @@
       candidateUrls: (record.candidateUrls || []).slice(0, 5),
       targetDecision: record.targetDecision || null,
       imageCount: (record.imageKeys || []).length,
+      products: (record.products || []).map(summariseProduct),
       sourceUrl: record.sourceUrl
+    };
+  }
+
+  function summariseProduct(product) {
+    if (!product) return null;
+    return {
+      id: product.id,
+      targetUrl: product.targetUrl,
+      imageCount: (product.imageKeys || []).length
     };
   }
 
@@ -631,6 +643,26 @@
     return true;
   }
 
+  function productFromDirectHref(href) {
+    try {
+      const parsed = new URL(String(href || ""), window.location.href);
+      const id = parsed.searchParams.get("id") || "";
+      if (parsed.hostname !== "haohuo.jinritemai.com") return null;
+      if (parsed.pathname !== "/ecommerce/trade/detail/index.html") return null;
+      if (!/^\d{12,24}$/.test(id)) return null;
+
+      return {
+        id,
+        targetUrl: "https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id="
+          + id
+          + "&origin_type=buyin_profile_other",
+        imageKeys: []
+      };
+    } catch (_err) {
+      return null;
+    }
+  }
+
   function findCachedRecordById(id) {
     const value = String(id || "");
     if (!value) return null;
@@ -692,6 +724,29 @@
     }
 
     return null;
+  }
+
+  function findProductImageClick(target) {
+    if (!target || !target.closest || String(target.tagName || "").toLowerCase() !== "img") return null;
+
+    const cell = target.closest("td,[role='cell']");
+    const row = cell && rowContainerFromElement(cell);
+    if (!cell || !row) return null;
+
+    const table = cell.closest && cell.closest("table");
+    const headers = table && table.querySelectorAll ? Array.from(table.querySelectorAll("thead th")) : [];
+    const header = headers[Number(cell.cellIndex)];
+    const headerText = elementSignalText(header);
+    const productWrapper = target.closest("[class*='product'],[class*='goods'],[class*='commodity']");
+    if (!/关联商品/.test(String(headerText || "")) && !productWrapper) return null;
+
+    const link = target.closest("a[href]");
+    return {
+      cell,
+      row,
+      image: target,
+      directHref: String((link && (link.href || (link.getAttribute && link.getAttribute("href")))) || "")
+    };
   }
 
   function elementSignalText(element) {
@@ -879,10 +934,56 @@
     return true;
   }
 
+  function isPlainLeftClick(event) {
+    if (!event || event.defaultPrevented) return false;
+    if (event.button !== undefined && event.button !== 0) return false;
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return false;
+    return true;
+  }
+
+  function handleProductClick(event, productClick) {
+    const clickToken = ++state.clickToken;
+    if (state.clipboardCapture && state.clipboardCapture.clickToken !== clickToken) {
+      state.clipboardCapture = null;
+    }
+
+    const snapshot = core.createSnapshotFromElement(productClick.image);
+    const directProduct = productFromDirectHref(productClick.directHref);
+    const result = directProduct
+      ? { reason: "direct_product_href", product: directProduct }
+      : core.explainProductMatchForSnapshot(
+          productClick.image.currentSrc || productClick.image.src || "",
+          snapshot,
+          activeRecords()
+        );
+
+    diagnostics.lastClickSnapshot = snapshot;
+    diagnostics.lastProductMatch = {
+      reason: (result && result.reason) || "product_id_missing",
+      product: summariseProduct(result && result.product)
+    };
+
+    event.preventDefault();
+    event.stopPropagation();
+    event.stopImmediatePropagation();
+
+    if (result && result.product) {
+      openTarget(result.product);
+    }
+  }
+
   function installClickHandler() {
     document.addEventListener(
       "click",
       event => {
+        if (isPlainLeftClick(event)) {
+          const productClick = findProductImageClick(event.target);
+          if (productClick) {
+            handleProductClick(event, productClick);
+            return;
+          }
+        }
+
         if (!shouldHandleClick(event)) return;
         const clickToken = ++state.clickToken;
 

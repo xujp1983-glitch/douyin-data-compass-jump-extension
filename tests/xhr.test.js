@@ -38,8 +38,11 @@ function response(payload, options = {}) {
 
 function makeElement(text, options = {}) {
   return {
+    tagName: options.tagName || "DIV",
     innerText: text,
     textContent: text,
+    currentSrc: options.currentSrc || "",
+    src: options.src || "",
     attributes: [],
     parentElement: options.parentElement || null,
     click: options.click || (() => {}),
@@ -56,6 +59,77 @@ function makeElement(text, options = {}) {
       if (selector.includes("tr") && options.row) return options.row;
       if (selector.includes("img,video,picture") && options.isContent) return this;
       return null;
+    }
+  };
+}
+
+function makeProductTableRow(options = {}) {
+  const title = options.title || "榜单作品";
+  const workImageUrl = options.workImageUrl || "https://p6-compass-sign.byteimg.com/work.webp";
+  const productImageUrl = options.productImageUrl || "https://p3-aio.ecombdimg.com/product.webp";
+  const copyElement = options.copyElement || null;
+  const headers = [makeElement("排名"), makeElement("图文信息"), makeElement("关联商品")];
+  const table = {
+    querySelectorAll(selector) {
+      return selector === "thead th" ? headers : [];
+    }
+  };
+  const row = makeElement("图文榜单 " + title + " 关联商品", {});
+  const productCell = makeElement("", {});
+  productCell.cellIndex = 2;
+  productCell.closest = selector => {
+    if (selector.includes("tr")) return row;
+    if (selector.includes("table")) return table;
+    return null;
+  };
+  const productWrapper = makeElement("", {});
+  const productImage = makeElement("", {
+    tagName: "IMG",
+    currentSrc: productImageUrl,
+    src: productImageUrl,
+    isContent: true
+  });
+  productImage.closest = selector => {
+    if (selector.includes("td") || selector.includes("[role='cell']")) return productCell;
+    if (selector.includes("[class*='product']")) return productWrapper;
+    if (selector.includes("tr")) return row;
+    if (selector.includes("img,video,picture")) return productImage;
+    return null;
+  };
+  const workImage = makeElement("", {
+    tagName: "IMG",
+    currentSrc: workImageUrl,
+    src: workImageUrl,
+    isContent: true
+  });
+  workImage.closest = selector => selector.includes("tr") ? row : (selector.includes("img,video,picture") ? workImage : null);
+  const titleTarget = makeElement(title, { isContent: true });
+  titleTarget.closest = selector => selector.includes("tr") ? row : (selector.includes("img,video,picture") ? titleTarget : null);
+
+  row.querySelectorAll = selector => {
+    if (selector === "*") return copyElement ? [copyElement] : [];
+    if (selector === "img") return [workImage, productImage];
+    if (selector === "a[href]") return [];
+    return [];
+  };
+  if (copyElement) copyElement.parentElement = row;
+
+  return { row, productCell, productImage, titleTarget, workImage };
+}
+
+function productRankItem(options) {
+  return {
+    content_info: {
+      item_type: options.kind || "photo",
+      item_base_info: {
+        item_id: options.workId,
+        item_title: options.title,
+        item_cover: options.workImageUrl
+      }
+    },
+    product_info: {
+      product_id: options.productId,
+      product_image: options.productImageUrl
     }
   };
 }
@@ -418,6 +492,155 @@ tests.push((async () => {
   await flush();
 
   assert.equal(copiedDuringUserClick, true, "copy must run synchronously while the user gesture is active");
+})());
+
+tests.push((async () => {
+  const harness = createHarness();
+  let copyClicks = 0;
+  const copy = makeElement("点击复制图文 ID", { click() { copyClicks += 1; } });
+  const item = productRankItem({
+    workId: "7665985628362263739",
+    title: "即食板栗仁",
+    workImageUrl: "https://p6-compass-sign.byteimg.com/work.webp",
+    productId: "3815426820988338493",
+    productImageUrl: "https://p3-aio.ecombdimg.com/chestnut.webp"
+  });
+  const row = makeProductTableRow({
+    title: item.content_info.item_base_info.item_title,
+    workImageUrl: item.content_info.item_base_info.item_cover,
+    productImageUrl: item.product_info.product_image,
+    copyElement: copy
+  });
+  const request = harness.context.window.fetch("/compass_api/shop/content/image_text_direct_trade/board_list?page=1");
+  harness.requests[0].resolve(response({ data: { rank_list: [item] } }));
+  await request;
+  await flush();
+
+  harness.click(row.productImage);
+  await flush();
+
+  assert.equal(harness.pendingWindows.length, 1);
+  assert.equal(
+    harness.pendingWindows[0].url,
+    "https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id=3815426820988338493&origin_type=buyin_profile_other"
+  );
+  assert.equal(copyClicks, 0, "a product click must not invoke the work ID control");
+})());
+
+tests.push((async () => {
+  const harness = createHarness();
+  const first = productRankItem({
+    workId: "7665985628362263739",
+    title: "即食板栗仁",
+    workImageUrl: "https://p6-compass-sign.byteimg.com/work-one.webp",
+    productId: "3815426820988338493",
+    productImageUrl: "https://p3-aio.ecombdimg.com/chestnut.webp"
+  });
+  const second = productRankItem({
+    workId: "7660174329845525422",
+    title: "约会糖果",
+    workImageUrl: "https://p6-compass-sign.byteimg.com/work-two.webp",
+    productId: "3815426820988338494",
+    productImageUrl: "https://p3-aio.ecombdimg.com/candy.webp"
+  });
+  const firstRow = makeProductTableRow({
+    title: first.content_info.item_base_info.item_title,
+    workImageUrl: first.content_info.item_base_info.item_cover,
+    productImageUrl: first.product_info.product_image
+  });
+  const secondRow = makeProductTableRow({
+    title: second.content_info.item_base_info.item_title,
+    workImageUrl: second.content_info.item_base_info.item_cover,
+    productImageUrl: second.product_info.product_image
+  });
+  const request = harness.context.window.fetch("/compass_api/shop/content/image_text_direct_trade/board_list?page=1");
+  harness.requests[0].resolve(response({ data: { rank_list: [first, second] } }));
+  await request;
+  await flush();
+
+  harness.click(firstRow.productImage);
+  harness.click(secondRow.productImage);
+  await flush();
+
+  assert.deepEqual(
+    harness.pendingWindows.map(item => item.url),
+    [
+      "https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id=3815426820988338493&origin_type=buyin_profile_other",
+      "https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id=3815426820988338494&origin_type=buyin_profile_other"
+    ]
+  );
+})());
+
+tests.push((async () => {
+  const harness = createHarness();
+  const sharedImage = "https://p3-aio.ecombdimg.com/shared.webp";
+  const first = productRankItem({
+    workId: "7665985628362263739",
+    title: "作品一",
+    workImageUrl: "https://p6-compass-sign.byteimg.com/work-one.webp",
+    productId: "3815426820988338493",
+    productImageUrl: sharedImage
+  });
+  const second = productRankItem({
+    workId: "7660174329845525422",
+    title: "作品二",
+    workImageUrl: "https://p6-compass-sign.byteimg.com/work-two.webp",
+    productId: "3815426820988338494",
+    productImageUrl: sharedImage
+  });
+  const unknownRow = makeProductTableRow({
+    title: "无内容匹配",
+    workImageUrl: "https://p6-compass-sign.byteimg.com/unknown.webp",
+    productImageUrl: sharedImage
+  });
+  const request = harness.context.window.fetch("/compass_api/shop/content/image_text_direct_trade/board_list?page=1");
+  harness.requests[0].resolve(response({ data: { rank_list: [first, second] } }));
+  await request;
+  await flush();
+
+  harness.click(unknownRow.productImage);
+  await flush();
+
+  assert.equal(harness.pendingWindows.length, 0, "an ambiguous product image must not open a tab");
+})());
+
+tests.push((async () => {
+  const harness = createHarness();
+  const oldItem = productRankItem({
+    workId: "7665985628362263739",
+    title: "旧页商品",
+    workImageUrl: "https://p6-compass-sign.byteimg.com/old-work.webp",
+    productId: "3815426820988338493",
+    productImageUrl: "https://p3-aio.ecombdimg.com/shared-page.webp"
+  });
+  const currentItem = productRankItem({
+    workId: "7660174329845525422",
+    title: "当前页商品",
+    workImageUrl: "https://p6-compass-sign.byteimg.com/current-work.webp",
+    productId: "3815426820988338494",
+    productImageUrl: "https://p3-aio.ecombdimg.com/shared-page.webp"
+  });
+  const oldRequest = harness.context.window.fetch("/compass_api/shop/content/image_text_direct_trade/board_list?page=1");
+  const currentRequest = harness.context.window.fetch("/compass_api/shop/content/image_text_direct_trade/board_list?page=2");
+  harness.requests[1].resolve(response({ data: { rank_list: [currentItem] } }));
+  await currentRequest;
+  await flush();
+  harness.requests[0].resolve(response({ data: { rank_list: [oldItem] } }));
+  await oldRequest;
+  await flush();
+
+  const currentRow = makeProductTableRow({
+    title: currentItem.content_info.item_base_info.item_title,
+    workImageUrl: currentItem.content_info.item_base_info.item_cover,
+    productImageUrl: currentItem.product_info.product_image
+  });
+  harness.click(currentRow.productImage);
+  await flush();
+
+  assert.equal(
+    harness.pendingWindows[0] && harness.pendingWindows[0].url,
+    "https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id=3815426820988338494&origin_type=buyin_profile_other"
+  );
 })());
 
 Promise.all(tests).then(() => {

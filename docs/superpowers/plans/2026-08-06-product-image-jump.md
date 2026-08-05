@@ -149,7 +149,7 @@ Run: `node tests/core.test.js`
 
 Expected: `core tests passed`.
 
-- [ ] **Step 8: Commit the data-layer deliverable**
+- [x] **Step 8: Commit the data-layer deliverable**
 
 ```bash
 git add core.js tests/core.test.js
@@ -167,11 +167,11 @@ git commit -m "feat: extract associated product targets"
 - Produces: `findProductImageClick(target)` returning `{ cell, image, directHref } | null`.
 - Produces: diagnostics field `lastProductMatch`.
 
-- [ ] **Step 1: Extend the XHR test harness with semantic table cells**
+- [x] **Step 1: Extend the XHR test harness with semantic table cells**
 
 Add helpers that model a row with a `关联商品` header, a product cell, a product image, a work title, and a copy control. The product image must return its current source and closest cell/row; the cell must expose `cellIndex`, its table, and a product-class wrapper fallback.
 
-- [ ] **Step 2: Add the failing exact-product click test**
+- [x] **Step 2: Add the failing exact-product click test**
 
 Feed the captured ranking payload through the hooked fetch, click the product image, and assert:
 
@@ -184,7 +184,7 @@ assert.equal(
 assert.equal(copyClicks, 0, "a product click must not invoke the work ID control");
 ```
 
-- [ ] **Step 3: Add failing click-isolation tests**
+- [x] **Step 3: Add failing click-isolation tests**
 
 Add tests for:
 
@@ -194,13 +194,13 @@ Add tests for:
 - a metric cell and author avatar remaining unchanged;
 - an old page response resolving after a new page response not affecting product selection.
 
-- [ ] **Step 4: Run the XHR test and verify RED**
+- [x] **Step 4: Run the XHR test and verify RED**
 
 Run: `node tests/xhr.test.js`
 
 Expected: FAIL because a product image currently enters the generic content/copy flow.
 
-- [ ] **Step 5: Implement semantic product-cell detection**
+- [x] **Step 5: Implement semantic product-cell detection**
 
 Add a bounded detector:
 
@@ -224,7 +224,7 @@ function findProductImageClick(target) {
 
 Do not classify wrapper matches outside a semantic row. Do not accept non-image descendants.
 
-- [ ] **Step 6: Implement product flow before `shouldHandleClick`**
+- [x] **Step 6: Implement product flow before `shouldHandleClick`**
 
 For a plain left click:
 
@@ -237,13 +237,13 @@ For a plain left click:
 
 Add product summaries to `summariseRecord` and `getState()` without retaining raw payloads.
 
-- [ ] **Step 7: Run focused tests and verify GREEN**
+- [x] **Step 7: Run focused tests and verify GREEN**
 
 Run: `node tests/xhr.test.js`
 
 Expected: `xhr tests passed`.
 
-- [ ] **Step 8: Run existing work-navigation regressions**
+- [x] **Step 8: Run existing work-navigation regressions**
 
 Run: `node tests/core.test.js && node tests/xhr.test.js && node tests/loader.test.js`
 
