@@ -89,6 +89,13 @@ function makeProductTableRow(options = {}) {
     src: productImageUrl,
     isContent: true
   });
+  productWrapper.querySelectorAll = selector => selector === "img" ? [productImage] : [];
+  productWrapper.closest = selector => {
+    if (selector.includes("td") || selector.includes("[role='cell']")) return productCell;
+    if (selector.includes("[class*='product']")) return productWrapper;
+    if (selector.includes("tr")) return row;
+    return null;
+  };
   productImage.closest = selector => {
     if (selector.includes("td") || selector.includes("[role='cell']")) return productCell;
     if (selector.includes("[class*='product']")) return productWrapper;
@@ -114,7 +121,7 @@ function makeProductTableRow(options = {}) {
   };
   if (copyElement) copyElement.parentElement = row;
 
-  return { row, productCell, productImage, titleTarget, workImage };
+  return { row, productCell, productWrapper, productImage, titleTarget, workImage };
 }
 
 function productRankItem(options) {
@@ -676,6 +683,196 @@ tests.push((async () => {
     harness.pendingWindows[0] && harness.pendingWindows[0].url,
     "https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id=3815426820988338493&origin_type=buyin_profile_other"
   );
+})());
+
+tests.push((async () => {
+  const harness = createHarness();
+  const row = makeProductTableRow({
+    title: "即食板栗仁",
+    workImageUrl: "https://p6-compass-sign.byteimg.com/live-work.webp",
+    productImageUrl: "https://p3-aio.ecombdimg.com/live-chestnut.webp"
+  });
+  row.productWrapper.__reactProps$test = {
+    productList: [{
+      product_id: "3815426820988338493",
+      product_image: row.productImage.currentSrc,
+      product_name: "即食甜糯板栗仁"
+    }]
+  };
+
+  harness.click(row.productImage);
+  await flush();
+
+  assert.deepEqual(
+    harness.pendingWindows.map(item => item.url),
+    ["https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id=3815426820988338493&origin_type=buyin_profile_other"],
+    "the clicked product component may supply its exact bound product ID"
+  );
+})());
+
+tests.push((async () => {
+  const harness = createHarness();
+  const row = makeProductTableRow({
+    title: "即食板栗仁",
+    productImageUrl: "https://p3-aio.ecombdimg.com/live-chestnut.webp"
+  });
+  row.productWrapper.__reactProps$test = {
+    productList: [{
+      product_id: "3815426820988338494",
+      product_image: "https://p3-aio.ecombdimg.com/another-product.webp"
+    }]
+  };
+
+  harness.click(row.productImage);
+  await flush();
+
+  assert.equal(harness.pendingWindows.length, 0, "bound data for another image must be ignored");
+})());
+
+tests.push((async () => {
+  const harness = createHarness();
+  const row = makeProductTableRow({
+    title: "重复绑定商品",
+    productImageUrl: "https://p3-aio.ecombdimg.com/shared-bound-product.webp"
+  });
+  row.productWrapper.__reactProps$test = {
+    productList: [
+      {
+        product_id: "3815426820988338493",
+        product_image: row.productImage.currentSrc
+      },
+      {
+        product_id: "3815426820988338494",
+        product_image: row.productImage.currentSrc
+      }
+    ],
+    item_id: "7665985628362263739"
+  };
+
+  harness.click(row.productImage);
+  await flush();
+
+  assert.equal(harness.pendingWindows.length, 0, "ambiguous bound product IDs must be rejected");
+})());
+
+tests.push((async () => {
+  const harness = createHarness();
+  const row = makeProductTableRow({
+    title: "React 父组件商品",
+    productImageUrl: "https://p3-aio.ecombdimg.com/fiber-product.webp"
+  });
+  row.productWrapper.__reactFiber$test = {
+    memoizedProps: { className: "product-wrapper" },
+    return: {
+      memoizedProps: {
+        productList: [{
+          product_id: "3815426820988338495",
+          product_image: row.productImage.currentSrc
+        }]
+      },
+      return: null
+    }
+  };
+
+  harness.click(row.productImage);
+  await flush();
+
+  assert.equal(
+    harness.pendingWindows[0] && harness.pendingWindows[0].url,
+    "https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id=3815426820988338495&origin_type=buyin_profile_other",
+    "the product data on a bounded React Fiber parent must be available"
+  );
+})());
+
+tests.push((async () => {
+  const harness = createHarness();
+  const row = makeProductTableRow({
+    title: "React 旧内部节点商品",
+    productImageUrl: "https://p3-aio.ecombdimg.com/legacy-fiber-product.webp"
+  });
+  row.productWrapper.__reactInternalInstance$test = {
+    memoizedProps: { className: "product-wrapper" },
+    return: {
+      memoizedProps: {
+        productList: [{
+          product_id: "3815426820988338496",
+          product_image: row.productImage.currentSrc
+        }]
+      }
+    }
+  };
+
+  harness.click(row.productImage);
+  await flush();
+
+  assert.equal(
+    harness.pendingWindows[0] && harness.pendingWindows[0].url,
+    "https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id=3815426820988338496&origin_type=buyin_profile_other"
+  );
+})());
+
+tests.push((async () => {
+  const harness = createHarness();
+  const row = makeProductTableRow({
+    title: "图片遮罩点击商品",
+    productImageUrl: "https://p3-aio.ecombdimg.com/masked-product.webp"
+  });
+  row.productWrapper.__reactProps$test = {
+    productList: [{
+      product_id: "3815426820988338497",
+      product_image: row.productImage.currentSrc
+    }]
+  };
+
+  harness.click(row.productWrapper);
+  await flush();
+
+  assert.equal(
+    harness.pendingWindows[0] && harness.pendingWindows[0].url,
+    "https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id=3815426820988338497&origin_type=buyin_profile_other",
+    "the image mask inside the associated-product cell must resolve its unique image"
+  );
+})());
+
+tests.push((async () => {
+  const harness = createHarness();
+  const headers = [makeElement("排名"), makeElement("图文信息"), makeElement("关联商品")];
+  const table = {
+    querySelectorAll(selector) {
+      return selector === "thead th" ? headers : [];
+    }
+  };
+  const row = makeElement("作者头像", {});
+  const cell = makeElement("", {});
+  cell.cellIndex = 1;
+  cell.closest = selector => {
+    if (selector.includes("tr")) return row;
+    if (selector.includes("table")) return table;
+    return null;
+  };
+  const avatar = makeElement("", {
+    tagName: "IMG",
+    currentSrc: "https://p26.douyinpic.com/avatar.webp",
+    src: "https://p26.douyinpic.com/avatar.webp"
+  });
+  const misleadingWrapper = makeElement("", {});
+  misleadingWrapper.querySelectorAll = selector => selector === "img" ? [avatar] : [];
+  misleadingWrapper.closest = selector => {
+    if (selector.includes("td") || selector.includes("[role='cell']")) return cell;
+    if (selector.includes("[class*='product']")) return misleadingWrapper;
+    if (selector.includes("tr")) return row;
+    return null;
+  };
+  misleadingWrapper.__reactProps$test = {
+    product_id: "3815426820988338498",
+    product_image: avatar.currentSrc
+  };
+  row.querySelectorAll = selector => selector === "img" ? [avatar] : [];
+
+  harness.click(misleadingWrapper);
+  await flush();
+
+  assert.equal(harness.pendingWindows.length, 0, "a product-like wrapper in the work-info column must be ignored");
 })());
 
 Promise.all(tests).then(() => {

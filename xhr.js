@@ -24,13 +24,14 @@
   const MAX_RESPONSE_BYTES = 1500000;
 
   const diagnostics = {
-    version: "2026-07-04-content-rank",
+    version: "2026-08-06-product-fiber-v5",
     capturedRequests: [],
     parsedRecordCount: 0,
     records: [],
     lastClickSnapshot: null,
     lastMatch: null,
     lastProductMatch: null,
+    lastBoundProductProbe: null,
     lastOpenUrl: "",
     lastPayloadStats: null,
     bestPayloadStats: null,
@@ -49,6 +50,7 @@
         lastClickSnapshot: this.lastClickSnapshot,
         lastMatch: this.lastMatch,
         lastProductMatch: this.lastProductMatch,
+        lastBoundProductProbe: this.lastBoundProductProbe,
         lastOpenUrl: this.lastOpenUrl,
         lastPayloadStats: this.lastPayloadStats,
         bestPayloadStats: this.bestPayloadStats,
@@ -653,18 +655,145 @@
       const id = parsed.searchParams.get("id") || "";
       if (parsed.hostname !== "haohuo.jinritemai.com") return null;
       if (parsed.pathname !== "/ecommerce/trade/detail/index.html") return null;
-      if (!/^\d{12,24}$/.test(id)) return null;
-
-      return {
-        id,
-        targetUrl: "https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id="
-          + id
-          + "&origin_type=buyin_profile_other",
-        imageKeys: []
-      };
+      return productFromId(id);
     } catch (_err) {
       return null;
     }
+  }
+
+  function productFromId(id) {
+    const value = String(id || "");
+    if (!/^\d{12,24}$/.test(value)) return null;
+
+    return {
+      id: value,
+      targetUrl: "https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id="
+        + value
+        + "&origin_type=buyin_profile_other",
+      imageKeys: []
+    };
+  }
+
+  function collectBoundImageValues(value, output, depth) {
+    if (depth > 3 || output.length >= 30 || value === null || value === undefined) return;
+    if (typeof value === "string") {
+      output.push(value);
+      return;
+    }
+    if (!Array.isArray(value) && typeof value !== "object") return;
+
+    Object.keys(value).slice(0, 30).forEach(key => {
+      try {
+        collectBoundImageValues(value[key], output, depth + 1);
+      } catch (_err) {
+        // Ignore inaccessible framework fields.
+      }
+    });
+  }
+
+  function productFromBoundDomState(productClick) {
+    if (!productClick || !productClick.image) return null;
+
+    const clickedImage = core.normalizeImageUrl(
+      productClick.image.currentSrc || productClick.image.src || ""
+    );
+    if (!clickedImage) return null;
+
+    const nodes = [];
+    let current = productClick.image;
+    for (let depth = 0; current && depth < 6; depth += 1) {
+      nodes.push(current);
+      if (current === productClick.cell) break;
+      current = current.parentElement;
+    }
+    if (productClick.wrapper && !nodes.includes(productClick.wrapper)) nodes.push(productClick.wrapper);
+
+    const roots = [];
+    const customPropertyNames = new Set();
+    nodes.forEach(node => {
+      let names = [];
+      try {
+        names = Object.getOwnPropertyNames(node);
+      } catch (_err) {
+        return;
+      }
+
+      names.filter(name => /^__(?:react|vue|svelte|preact|solid)/i.test(name)).forEach(name => {
+        customPropertyNames.add(name.replace(/\$.*/, "$"));
+        try {
+          roots.push(node[name]);
+        } catch (_err) {
+          // Ignore inaccessible framework fields.
+        }
+      });
+    });
+
+    const stack = roots.map(value => ({ value, depth: 0 }));
+    const seen = new Set();
+    const productIds = new Set();
+    const keySamples = new Set();
+    let matchingObjects = 0;
+    let visited = 0;
+
+    while (stack.length > 0 && visited < 600) {
+      const item = stack.pop();
+      const value = item.value;
+      if (!value || (typeof value !== "object" && typeof value !== "function")) continue;
+      if (seen.has(value) || item.depth > 8) continue;
+      seen.add(value);
+      visited += 1;
+
+      let keys = [];
+      try {
+        keys = Object.keys(value).slice(0, 100);
+      } catch (_err) {
+        continue;
+      }
+
+      const directIds = [];
+      const imageValues = [];
+      keys.forEach(key => {
+        let child;
+        try {
+          child = value[key];
+        } catch (_err) {
+          return;
+        }
+
+        const normalizedKey = String(key || "").toLowerCase().replace(/[_\-\s]/g, "");
+        if (/(product|goods|commodity|item|image|img|pic|cover|url|id)/i.test(normalizedKey)) {
+          keySamples.add(normalizedKey);
+        }
+        if (/^(productid|goodsid|commodityid)$/.test(normalizedKey) && /^\d{12,24}$/.test(String(child || ""))) {
+          directIds.push(String(child));
+        }
+        if (/(image|img|pic|cover)/i.test(normalizedKey)) {
+          collectBoundImageValues(child, imageValues, 0);
+        }
+
+        if (/^(child|sibling|stateNode|_owner)$/.test(key)) return;
+        if (child && (typeof child === "object" || typeof child === "function")) {
+          stack.push({ value: child, depth: item.depth + 1 });
+        }
+      });
+
+      const imageMatches = imageValues.some(value => core.normalizeImageUrl(value) === clickedImage);
+      if (imageMatches) {
+        matchingObjects += 1;
+        directIds.forEach(id => productIds.add(id));
+      }
+    }
+
+    diagnostics.lastBoundProductProbe = {
+      customPropertyNames: Array.from(customPropertyNames).slice(0, 12),
+      rootCount: roots.length,
+      visited,
+      matchingObjects,
+      productIds: Array.from(productIds).slice(0, 5),
+      keySamples: Array.from(keySamples).slice(0, 20)
+    };
+    if (productIds.size !== 1) return null;
+    return productFromId(productIds.values().next().value);
   }
 
   function findCachedRecordById(id) {
@@ -731,7 +860,15 @@
   }
 
   function findProductImageClick(target) {
-    if (!target || !target.closest || String(target.tagName || "").toLowerCase() !== "img") return null;
+    if (!target || !target.closest) return null;
+
+    const productWrapper = target.closest("[class*='product'],[class*='goods'],[class*='commodity']");
+    let image = String(target.tagName || "").toLowerCase() === "img" ? target : null;
+    if (!image && productWrapper && productWrapper.querySelectorAll) {
+      const wrapperImages = Array.from(productWrapper.querySelectorAll("img"));
+      if (wrapperImages.length === 1) image = wrapperImages[0];
+    }
+    if (!image) return null;
 
     const cell = target.closest("td,[role='cell']");
     const row = cell && rowContainerFromElement(cell);
@@ -741,14 +878,15 @@
     const headers = table && table.querySelectorAll ? Array.from(table.querySelectorAll("thead th")) : [];
     const header = headers[Number(cell.cellIndex)];
     const headerText = elementSignalText(header);
-    const productWrapper = target.closest("[class*='product'],[class*='goods'],[class*='commodity']");
-    if (!/关联商品/.test(String(headerText || "")) && !productWrapper) return null;
+    if (header && !/关联商品/.test(String(headerText || ""))) return null;
+    if (!header && !productWrapper) return null;
 
-    const link = target.closest("a[href]");
+    const link = target.closest("a[href]") || (image.closest && image.closest("a[href]"));
     return {
       cell,
       row,
-      image: target,
+      wrapper: productWrapper,
+      image,
       directHref: String((link && (link.href || (link.getAttribute && link.getAttribute("href")))) || "")
     };
   }
@@ -953,13 +1091,19 @@
 
     const snapshot = core.createSnapshotFromElement(productClick.image);
     const directProduct = productFromDirectHref(productClick.directHref);
-    const result = directProduct
+    let result = directProduct
       ? { reason: "direct_product_href", product: directProduct }
       : core.explainProductMatchForSnapshot(
           productClick.image.currentSrc || productClick.image.src || "",
           snapshot,
           activeRecords()
         );
+    if (!result || !result.product) {
+      const boundProduct = productFromBoundDomState(productClick);
+      if (boundProduct) {
+        result = { reason: "bound_product_state", product: boundProduct };
+      }
+    }
 
     diagnostics.lastClickSnapshot = snapshot;
     diagnostics.lastProductMatch = {
@@ -973,6 +1117,8 @@
 
     if (result && result.product) {
       openTarget(result.product);
+    } else {
+      console.warn("[竞品助手] 商品图片匹配失败:", JSON.stringify(diagnostics.lastBoundProductProbe || {}));
     }
   }
 
@@ -1041,5 +1187,5 @@
   installClickHandler();
   refreshNetworkResources();
 
-  console.log("[竞品助手] 图文/视频榜单跳转已启动");
+  console.log("[竞品助手] 图文/视频榜单跳转已启动:", diagnostics.version);
 })();
