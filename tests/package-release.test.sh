@@ -15,7 +15,6 @@ test -f "$ARCHIVE"
 
 for entry in \
   "$PACKAGE_ROOT/manifest.json" \
-  "$PACKAGE_ROOT/loader.js" \
   "$PACKAGE_ROOT/core.js" \
   "$PACKAGE_ROOT/xhr.js" \
   "$PACKAGE_ROOT/images/icon16.png" \
