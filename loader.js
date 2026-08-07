@@ -5,6 +5,14 @@
   const version = chrome.runtime.getManifest().version;
   const files = ["core.js", "xhr.js"];
 
+  document.addEventListener("keydown", event => {
+    if (!event || !event.isTrusted) return;
+    if (!event.ctrlKey || !event.altKey || !event.shiftKey || event.code !== "KeyR") return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    chrome.runtime.reload();
+  }, true);
+
   function injectNext(index) {
     if (index >= files.length) return;
 

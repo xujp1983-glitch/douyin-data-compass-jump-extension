@@ -21,6 +21,8 @@ assert.deepEqual(manifest.web_accessible_resources, [{
 
 const source = fs.readFileSync(path.join(root, "loader.js"), "utf8");
 const appended = [];
+const listeners = {};
+let reloads = 0;
 const rootElement = {
   appendChild(script) {
     appended.push(script.src);
@@ -31,6 +33,9 @@ const context = {
   window: {},
   document: {
     documentElement: rootElement,
+    addEventListener(type, listener) {
+      listeners[type] = listener;
+    },
     createElement() {
       return {
         async: true,
@@ -47,6 +52,9 @@ const context = {
       },
       getURL(file) {
         return "chrome-extension://test/" + file;
+      },
+      reload() {
+        reloads += 1;
       }
     }
   },
@@ -61,5 +69,25 @@ assert.deepEqual(appended, [
   "chrome-extension://test/xhr.js?v=0.0.14"
 ]);
 assert.equal(context.window.__doudianJumpLoaderInstalled, true);
+
+listeners.keydown({
+  isTrusted: false,
+  ctrlKey: true,
+  altKey: true,
+  shiftKey: true,
+  code: "KeyR"
+});
+assert.equal(reloads, 0, "page-created keyboard events must not reload the extension");
+
+listeners.keydown({
+  isTrusted: true,
+  ctrlKey: true,
+  altKey: true,
+  shiftKey: true,
+  code: "KeyR",
+  preventDefault() {},
+  stopImmediatePropagation() {}
+});
+assert.equal(reloads, 1, "the trusted developer shortcut must reload the extension");
 
 console.log("loader tests passed");
