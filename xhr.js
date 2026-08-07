@@ -32,7 +32,7 @@
   const internalResponseReads = new WeakSet();
 
   const diagnostics = {
-    version: "2026-08-08-talent-top20-v3",
+    version: "2026-08-08-talent-top20-v4",
     capturedRequests: [],
     parsedRecordCount: 0,
     records: [],
