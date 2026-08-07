@@ -32,7 +32,7 @@
   const internalResponseReads = new WeakSet();
 
   const diagnostics = {
-    version: "2026-08-08-talent-top20-v1",
+    version: "2026-08-08-talent-top20-v2",
     capturedRequests: [],
     parsedRecordCount: 0,
     records: [],
@@ -434,7 +434,11 @@
     state.activeGeneration = meta.generation;
     diagnostics.parsedRecordCount = activeRecords().length;
     diagnostics.records = activeRecords().map(summariseRecord).slice(-100);
-    console.log("[竞品助手] 已更新当前榜单跳转数据:", diagnostics.parsedRecordCount);
+    console.log(
+      "[竞品助手] 已更新当前榜单跳转数据:",
+      diagnostics.parsedRecordCount,
+      tailUrl(meta && meta.url)
+    );
   }
 
   function parsePayload(meta, payload) {
