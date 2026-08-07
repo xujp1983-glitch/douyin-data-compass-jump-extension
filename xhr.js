@@ -32,7 +32,7 @@
   const internalResponseReads = new WeakSet();
 
   const diagnostics = {
-    version: "2026-08-08-talent-top20-v5",
+    version: "2026-08-08-talent-top20-v6",
     capturedRequests: [],
     parsedRecordCount: 0,
     records: [],
@@ -1109,8 +1109,12 @@
         if (rank === null || row.rank === "" || row.rank === null || row.rank === undefined) return true;
         return Number(row.rank) === rank;
       });
-      return namedMatches.length === 1 ? namedMatches[0] : null;
+      if (namedMatches.length === 1) return namedMatches[0];
     }
+
+    const coverMatch = talentRowFromVisibleCovers(rowElement, rows, rank);
+    if (coverMatch) return coverMatch;
+    if (namedRows.length > 0) return null;
 
     const rankMatches = rank === null ? [] : rows.filter(row => Number(row.rank) === rank);
     return rankMatches.length === 1 ? rankMatches[0] : null;
@@ -1142,6 +1146,36 @@
       });
     });
     return Array.from(new Set(identities));
+  }
+
+  function talentRowFromVisibleCovers(rowElement, rows, rank) {
+    if (!rowElement || !rowElement.closest || !rowElement.querySelectorAll) return null;
+    const table = rowElement.closest("table");
+    const headers = table && table.querySelectorAll ? Array.from(table.querySelectorAll("thead th")) : [];
+    const videoIndex = headers.findIndex(header => /TOP20短视频/.test(elementSignalText(header)));
+    const cells = Array.from(rowElement.querySelectorAll("td"));
+    const videoCell = videoIndex >= 0 ? cells[videoIndex] : null;
+    const wrappers = videoCell && videoCell.querySelectorAll
+      ? Array.from(videoCell.querySelectorAll("[class*='videoWrapper']")).slice(0, 2)
+      : [];
+    if (wrappers.length !== 2) return null;
+
+    const observedByPosition = wrappers.map(wrapper => new Set(elementImageIdentities(wrapper)));
+    if (observedByPosition.some(observed => observed.size === 0)) return null;
+
+    const candidates = rows.filter(row => {
+      if (rank !== null && row.rank !== "" && row.rank !== null && row.rank !== undefined
+        && Number(row.rank) !== rank) {
+        return false;
+      }
+      return observedByPosition.every((observed, position) => {
+        const videos = (row.videos || []).filter(video => Number(video.index) === position);
+        if (videos.length !== 1) return false;
+        return (videos[0].imageKeys || []).map(imageIdentity).some(identity => observed.has(identity));
+      });
+    });
+
+    return candidates.length === 1 ? candidates[0] : null;
   }
 
   function talentVideoAtPosition(row, position, evidenceElement) {

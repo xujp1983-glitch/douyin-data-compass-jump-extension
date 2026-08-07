@@ -766,7 +766,8 @@ tests.push((async () => {
 
   harness.click(row.direct[0].image);
 
-  assert.equal(harness.pendingWindows.length, 0, "the same rank must not override a mismatched author name");
+  assert.equal(harness.pendingWindows.length, 1, "a unique pair of visible covers may prove the row when names differ");
+  assert.equal(harness.pendingWindows[0].url, "https://www.douyin.com/video/7000000000000000001");
 })());
 
 tests.push((async () => {
@@ -776,7 +777,21 @@ tests.push((async () => {
 
   harness.click(row.direct[0].image);
 
-  assert.equal(harness.pendingWindows.length, 0, "an author-name substring must not count as an exact row match");
+  assert.equal(harness.pendingWindows.length, 1, "cover-pair evidence must not depend on author-name substrings");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({ href: "https://compass.jinritemai.com/shop/chance/rank-talent" });
+  const row = makeTalentTableRow({
+    rank: 1,
+    authorName: "页面新达人",
+    coverUrls: Array.from({ length: 20 }, (_, index) => "https://example.invalid/stale-" + index + ".webp")
+  });
+  await loadTalentRank(harness, [talentAuthor({ rank: 1, authorName: "缓存旧达人" })]);
+
+  harness.click(row.direct[0].image);
+
+  assert.equal(harness.pendingWindows.length, 0, "rank alone must not bind a row when names and covers differ");
 })());
 
 tests.push((async () => {
