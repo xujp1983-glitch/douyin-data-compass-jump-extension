@@ -651,7 +651,8 @@
   function isTalentAuthorRankUrl(sourceUrl) {
     try {
       const parsed = new URL(String(sourceUrl || ""), "https://compass.jinritemai.com/");
-      return parsed.pathname === "/compass_api/shop/mall/market/author_rank";
+      return parsed.hostname === "compass.jinritemai.com"
+        && parsed.pathname.endsWith("/compass_api/shop/mall/market/author_rank");
     } catch (_err) {
       return false;
     }

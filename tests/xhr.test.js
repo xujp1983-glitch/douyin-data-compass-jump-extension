@@ -489,6 +489,26 @@ tests.push((async () => {
   const harness = createHarness({
     href: "https://compass.jinritemai.com/shop/chance/rank-talent"
   });
+  const request = harness.context.window.fetch(
+    "compass_api/shop/mall/market/author_rank?page_no=1&operate_type=0"
+  );
+  harness.requests[0].resolve(response({ data: { list: [talentAuthor()] } }));
+  await request;
+  await flush();
+
+  const state = harness.context.window.__doudianJumpAssistant.getState();
+  assert.equal(
+    state.talentVideoCount,
+    20,
+    "a route-relative author_rank request must stay on the dedicated talent parser"
+  );
+  assert.equal(state.parsedRecordCount, 0);
+})());
+
+tests.push((async () => {
+  const harness = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-talent"
+  });
   const row = makeTalentTableRow();
   const card = makeTalentHoverCard(row.coverUrls[0], "达人视频 1");
   await loadTalentRank(harness, [talentAuthor()]);

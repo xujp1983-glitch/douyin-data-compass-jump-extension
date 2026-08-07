@@ -177,7 +177,7 @@
     try {
       const parsed = new URL(String(url || ""), window.location.href);
       return parsed.hostname === "compass.jinritemai.com"
-        && parsed.pathname === "/compass_api/shop/mall/market/author_rank";
+        && parsed.pathname.endsWith("/compass_api/shop/mall/market/author_rank");
     } catch (_err) {
       return false;
     }
