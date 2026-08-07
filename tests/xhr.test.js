@@ -746,6 +746,21 @@ tests.push((async () => {
 
 tests.push((async () => {
   const harness = createHarness({ href: "https://compass.jinritemai.com/shop/chance/rank-talent" });
+  const videos = Array.from({ length: 20 }, (_, index) => talentVideo(index));
+  videos[0].item_cover = "https://p3-sign.douyinpic.com/tos-cn-p-0015/same-object-key~tplv-noop.image?x-expires=1";
+  const coverUrls = videos.map(video => video.item_cover.replace("?x-expires=1", "?from=dom"));
+  coverUrls[0] = "https://p9-compass-sign.byteimg.com/tos-cn-p-0015/same-object-key~tplv-r3822kbksp-image.image?from=dom";
+  const row = makeTalentTableRow({ coverUrls });
+  await loadTalentRank(harness, [talentAuthor({ videos })]);
+
+  harness.click(row.direct[0].image);
+
+  assert.equal(harness.pendingWindows.length, 1, "CDN and tplv variants of the same media object must match");
+  assert.equal(harness.pendingWindows[0].url, "https://www.douyin.com/video/7000000000000000001");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({ href: "https://compass.jinritemai.com/shop/chance/rank-talent" });
   const row = makeTalentTableRow({ rank: 1, authorName: "页面新达人" });
   await loadTalentRank(harness, [talentAuthor({ rank: 1, authorName: "缓存旧达人" })]);
 

@@ -32,7 +32,7 @@
   const internalResponseReads = new WeakSet();
 
   const diagnostics = {
-    version: "2026-08-08-talent-top20-v4",
+    version: "2026-08-08-talent-top20-v5",
     capturedRequests: [],
     parsedRecordCount: 0,
     records: [],
@@ -1118,7 +1118,18 @@
 
   function imageIdentity(value) {
     const normalized = core.normalizeImageUrl(value);
-    return normalized || "";
+    if (!normalized) return "";
+
+    try {
+      const parsed = new URL(normalized);
+      if (!/(?:douyinpic\.com|byteimg\.com|pstatp\.com)$/i.test(parsed.hostname)) {
+        return normalized;
+      }
+      const path = decodeURIComponent(parsed.pathname);
+      return path.replace(/~tplv-[^/]+$/i, "");
+    } catch (_err) {
+      return normalized;
+    }
   }
 
   function elementImageIdentities(element) {
@@ -1515,6 +1526,11 @@
               reason: talentMatch.reason,
               record: talentMatch.record ? summariseRecord(talentMatch.record) : null
             };
+            console.log(
+              "[竞品助手] 达人视频点击:",
+              talentMatch.reason,
+              (talentMatch.record && talentMatch.record.targetUrl) || ""
+            );
             if (talentMatch.record) {
               event.preventDefault();
               event.stopPropagation();
