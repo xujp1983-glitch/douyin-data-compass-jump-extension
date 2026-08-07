@@ -782,6 +782,22 @@ const productGraphicPayload = {
     core.extractTalentVideoRowsFromResponse("/compass_api/shop/video/video_rank", payload),
     []
   );
+  assert.equal(
+    core.extractTalentVideoRowsFromResponse(
+      "/compass_api/shop/mall/market/common_rank",
+      payload
+    )[0].videos[1].id,
+    "7222222222222222222",
+    "the live common_rank alias must preserve the same per-video parsing"
+  );
+  assert.deepEqual(
+    core.extractTalentVideoRowsFromResponse(
+      "/compass_api/shop/mall/market/common_rank",
+      { data: { list: [{ rank: 1, item_id: "7111111111111111111" }] } }
+    ),
+    [],
+    "common_rank without a talent video list must not be promoted"
+  );
 }
 
 {

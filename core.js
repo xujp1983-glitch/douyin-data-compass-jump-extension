@@ -648,11 +648,12 @@
     return dedupeRecords(records);
   }
 
-  function isTalentAuthorRankUrl(sourceUrl) {
+  function isTalentVideoRankUrl(sourceUrl) {
     try {
       const parsed = new URL(String(sourceUrl || ""), "https://compass.jinritemai.com/");
-      return parsed.hostname === "compass.jinritemai.com"
-        && parsed.pathname.endsWith("/compass_api/shop/mall/market/author_rank");
+      if (parsed.hostname !== "compass.jinritemai.com") return false;
+      return parsed.pathname.endsWith("/compass_api/shop/mall/market/author_rank")
+        || parsed.pathname.endsWith("/compass_api/shop/mall/market/common_rank");
     } catch (_err) {
       return false;
     }
@@ -749,7 +750,7 @@
   }
 
   function extractTalentVideoRowsFromResponse(sourceUrl, payload) {
-    if (!isTalentAuthorRankUrl(sourceUrl)) return [];
+    if (!isTalentVideoRankUrl(sourceUrl)) return [];
 
     const sourceRows = [];
     collectTalentRows(payload, sourceRows, 0);

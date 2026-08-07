@@ -510,6 +510,41 @@ tests.push((async () => {
     href: "https://compass.jinritemai.com/shop/chance/rank-talent"
   });
   const row = makeTalentTableRow();
+  const request = harness.context.window.fetch(
+    "/compass_api/shop/mall/market/common_rank?page_no=1&operate_type=0"
+  );
+  harness.requests[0].resolve(response({ data: { list: [talentAuthor()] } }));
+  await request;
+  await flush();
+
+  harness.click(row.direct[0].image);
+
+  const state = harness.context.window.__doudianJumpAssistant.getState();
+  assert.equal(state.talentVideoCount, 20, "the live common_rank alias must populate the talent cache");
+  assert.equal(state.parsedRecordCount, 0);
+  assert.equal(harness.pendingWindows[0].url, "https://www.douyin.com/video/7000000000000000001");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-video"
+  });
+  const request = harness.context.window.fetch(
+    "/compass_api/shop/mall/market/common_rank?page_no=1&operate_type=0"
+  );
+  harness.requests[0].resolve(response({ data: { list: [talentAuthor()] } }));
+  await request;
+  await flush();
+
+  const state = harness.context.window.__doudianJumpAssistant.getState();
+  assert.equal(state.talentVideoCount, 0, "common_rank must not become a talent cache outside rank-talent");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-talent"
+  });
+  const row = makeTalentTableRow();
   const card = makeTalentHoverCard(row.coverUrls[0], "达人视频 1");
   await loadTalentRank(harness, [talentAuthor()]);
 

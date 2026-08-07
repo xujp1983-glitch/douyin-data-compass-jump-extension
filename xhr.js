@@ -32,7 +32,7 @@
   const internalResponseReads = new WeakSet();
 
   const diagnostics = {
-    version: "2026-08-08-talent-top20-v2",
+    version: "2026-08-08-talent-top20-v3",
     capturedRequests: [],
     parsedRecordCount: 0,
     records: [],
@@ -181,6 +181,30 @@
     } catch (_err) {
       return false;
     }
+  }
+
+  function isTalentCommonRankUrl(url) {
+    try {
+      const parsed = new URL(String(url || ""), window.location.href);
+      return parsed.hostname === "compass.jinritemai.com"
+        && parsed.pathname.endsWith("/compass_api/shop/mall/market/common_rank");
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function isTalentRankRoute() {
+    try {
+      const parsed = new URL(String(window.location.href || ""));
+      return parsed.pathname.replace(/\/+$/, "") === "/shop/chance/rank-talent";
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function isTalentVideoRankRequest(url) {
+    return isTalentAuthorRankUrl(url)
+      || (isTalentRankRoute() && isTalentCommonRankUrl(url));
   }
 
   function refreshNetworkResources() {
@@ -362,7 +386,7 @@
     meta.bodyFingerprint = bodyFingerprint(body);
     meta.contextKey = requestContextKey(meta);
     meta.generation = ++state.requestGeneration;
-    if (isTalentAuthorRankUrl(meta.url)) {
+    if (isTalentVideoRankRequest(meta.url)) {
       state.latestTalentRequestGeneration = meta.generation;
       state.activeTalentContextKey = meta.contextKey;
       state.activeTalentGeneration = 0;
@@ -446,7 +470,7 @@
       const url = (meta && meta.url) || meta || "";
       const stats = collectPayloadStats(payload);
       rememberPayloadStats(url, stats);
-      if (isTalentAuthorRankUrl(url)) {
+      if (isTalentVideoRankRequest(url)) {
         if (meta && meta.responseOnly) {
           rememberRequest(meta, 0, stats);
           return;
