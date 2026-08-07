@@ -75,6 +75,19 @@
   const GRAPHIC_ID_KEYS = ["noteid", "articleid", "awemeid", "contentid", "itemid", "groupid", "id"];
   const VIDEO_ID_KEYS = ["videoid", "awemeid", "itemid", "id"];
   const PRODUCT_ID_KEYS = ["productid", "goodsid", "commodityid", "itemid"];
+  const TALENT_AUTHOR_ID_KEYS = new Set(["authorid", "talentid", "secuid", "uid"]);
+  const TALENT_AUTHOR_NAME_KEYS = new Set(["authorname", "talentname", "nickname", "authornickname"]);
+  const TALENT_VIDEO_ID_KEYS = ["videoid", "awemeid", "itemid"];
+  const TALENT_VIDEO_TITLE_KEYS = ["videotitle", "itemtitle", "awemetitle", "title", "desc", "description", "name"];
+  const TALENT_VIDEO_SCOPE_KEYS = new Set([
+    "videoinfo",
+    "videobaseinfo",
+    "iteminfo",
+    "itembaseinfo",
+    "awemeinfo",
+    "contentinfo",
+    "contentbaseinfo"
+  ]);
   const LONG_ID_RE = /\b\d{12,24}\b/g;
   const IGNORED_CLICK_SELECTOR = [
     "button",
@@ -635,6 +648,139 @@
     return dedupeRecords(records);
   }
 
+  function isTalentAuthorRankUrl(sourceUrl) {
+    try {
+      const parsed = new URL(String(sourceUrl || ""), "https://compass.jinritemai.com/");
+      return parsed.pathname === "/compass_api/shop/mall/market/author_rank";
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function talentVideoListFromRow(row) {
+    if (!isObject(row) || Array.isArray(row)) return [];
+
+    for (const key of Object.keys(row)) {
+      const normalized = normaliseKey(key);
+      if ((normalized === "videolist" || normalized === "videos" || normalized === "topvideos")
+        && Array.isArray(row[key])) {
+        return row[key];
+      }
+    }
+
+    return [];
+  }
+
+  function collectTalentRows(value, output, depth) {
+    if (!isObject(value) || depth > 7 || output.length > 100) return;
+
+    if (Array.isArray(value)) {
+      value.forEach(child => collectTalentRows(child, output, depth + 1));
+      return;
+    }
+
+    if (talentVideoListFromRow(value).length > 0) {
+      output.push(value);
+      return;
+    }
+
+    Object.keys(value).forEach(key => collectTalentRows(value[key], output, depth + 1));
+  }
+
+  function collectTalentVideoScopes(value, output, depth) {
+    if (!isObject(value) || Array.isArray(value) || depth > 3 || output.includes(value)) return;
+    output.push(value);
+    Object.keys(value).forEach(key => {
+      if (!TALENT_VIDEO_SCOPE_KEYS.has(normaliseKey(key))) return;
+      collectTalentVideoScopes(value[key], output, depth + 1);
+    });
+  }
+
+  function firstDirectValueForKeys(scopes, keys) {
+    for (const key of keys) {
+      for (const scope of scopes) {
+        const sourceKey = Object.keys(scope).find(candidate => normaliseKey(candidate) === key);
+        if (!sourceKey) continue;
+        const value = asText(scope[sourceKey]);
+        if (value) return value;
+      }
+    }
+    return "";
+  }
+
+  function firstDirectStringForKeys(scopes, keys) {
+    for (const key of keys) {
+      for (const scope of scopes) {
+        const sourceKey = Object.keys(scope).find(candidate => normaliseKey(candidate) === key);
+        if (!sourceKey || typeof scope[sourceKey] !== "string") continue;
+        const value = scope[sourceKey].trim();
+        if (value) return value;
+      }
+    }
+    return "";
+  }
+
+  function collectImageValue(value, output, depth) {
+    if (depth > 4 || value === null || value === undefined) return;
+    if (typeof value === "string") {
+      const normalized = normalizeImageUrl(value);
+      if (normalized) output.push(normalized);
+      return;
+    }
+    if (Array.isArray(value)) {
+      value.forEach(child => collectImageValue(child, output, depth + 1));
+      return;
+    }
+    if (!isObject(value)) return;
+    Object.keys(value).forEach(key => collectImageValue(value[key], output, depth + 1));
+  }
+
+  function collectTalentVideoImageKeys(scopes) {
+    const results = [];
+    scopes.forEach(scope => {
+      Object.keys(scope).forEach(key => {
+        const normalizedKey = normaliseKey(key);
+        if (!IMAGE_KEYS.has(normalizedKey) && !/(cover|image|img|pic|thumb)/i.test(normalizedKey)) return;
+        collectImageValue(scope[key], results, 0);
+      });
+    });
+    return Array.from(new Set(results)).slice(0, 20);
+  }
+
+  function extractTalentVideoRowsFromResponse(sourceUrl, payload) {
+    if (!isTalentAuthorRankUrl(sourceUrl)) return [];
+
+    const sourceRows = [];
+    collectTalentRows(payload, sourceRows, 0);
+
+    return sourceRows.map(row => {
+      const rankText = firstTextForKeys(row, new Set(["rank", "rankno", "rankindex"]));
+      const videos = talentVideoListFromRow(row).map((video, index) => {
+        if (!isObject(video) || Array.isArray(video)) return null;
+
+        const scopes = [];
+        collectTalentVideoScopes(video, scopes, 0);
+        const id = firstDirectStringForKeys(scopes, TALENT_VIDEO_ID_KEYS);
+        if (!/^\d{12,24}$/.test(id)) return null;
+
+        return {
+          index,
+          id,
+          title: firstDirectValueForKeys(scopes, TALENT_VIDEO_TITLE_KEYS),
+          targetUrl: douyinVideoUrlFromId(id),
+          imageKeys: collectTalentVideoImageKeys(scopes)
+        };
+      }).filter(Boolean);
+
+      return {
+        authorId: firstTextForKeys(row, TALENT_AUTHOR_ID_KEYS),
+        authorName: firstTextForKeys(row, TALENT_AUTHOR_NAME_KEYS),
+        rank: /^\d+$/.test(rankText) ? Number(rankText) : rankText,
+        videos
+      };
+    }).filter(row => row.videos.length > 0);
+  }
+
   function directUrlFromSnapshot(snapshot) {
     const hrefs = Array.isArray(snapshot && snapshot.hrefs) ? snapshot.hrefs : [];
 
@@ -881,6 +1027,7 @@
   return {
     normalizeImageUrl,
     extractRecordsFromResponse,
+    extractTalentVideoRowsFromResponse,
     findBestRecordForSnapshot,
     explainMatchForSnapshot,
     explainProductMatchForSnapshot,

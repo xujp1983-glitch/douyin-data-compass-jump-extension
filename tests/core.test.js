@@ -730,4 +730,142 @@ const productGraphicPayload = {
   assert.equal(match.product.id, "3815426820988338493");
 }
 
+{
+  const payload = {
+    data: {
+      list: [{
+        rank: 7,
+        author_id: "998877665544332211",
+        author_name: "测试达人",
+        item_id: "7999999999999999999",
+        item_title: "父对象不能成为视频",
+        video_list: [{
+          item_id: "7111111111111111111",
+          item_title: "第一条视频",
+          item_cover: "https://p3-sign.douyinpic.com/talent-one.webp?x-expires=1"
+        }, {
+          item_id: "7222222222222222222",
+          item_title: "第二条视频",
+          item_cover: "https://p3-sign.douyinpic.com/talent-two.webp?x-expires=2"
+        }, {
+          item_id: "73333333333",
+          item_title: "非法 ID 视频",
+          item_cover: "https://p3-sign.douyinpic.com/talent-invalid.webp"
+        }]
+      }]
+    }
+  };
+  const rows = core.extractTalentVideoRowsFromResponse(
+    "/compass_api/shop/mall/market/author_rank",
+    payload
+  );
+
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].authorId, "998877665544332211");
+  assert.equal(rows[0].authorName, "测试达人");
+  assert.equal(rows[0].rank, 7);
+  assert.deepEqual(rows[0].videos, [{
+    index: 0,
+    id: "7111111111111111111",
+    title: "第一条视频",
+    targetUrl: "https://www.douyin.com/video/7111111111111111111",
+    imageKeys: ["https://p3-sign.douyinpic.com/talent-one.webp"]
+  }, {
+    index: 1,
+    id: "7222222222222222222",
+    title: "第二条视频",
+    targetUrl: "https://www.douyin.com/video/7222222222222222222",
+    imageKeys: ["https://p3-sign.douyinpic.com/talent-two.webp"]
+  }]);
+  assert.equal(rows[0].videos[0].imageKeys.includes("https://p3-sign.douyinpic.com/talent-two.webp"), false);
+  assert.deepEqual(
+    core.extractTalentVideoRowsFromResponse("/compass_api/shop/video/video_rank", payload),
+    []
+  );
+}
+
+{
+  const videos = Array.from({ length: 20 }, (_, index) => ({
+    item_id: "8" + String(index + 1).padStart(18, "0"),
+    item_title: index === 4 || index === 5 ? "重复标题" : "视频 " + (index + 1),
+    item_cover: index === 4 || index === 5
+      ? "https://p6-compass-sign.byteimg.com/shared-cover.webp?token=" + index
+      : "https://p6-compass-sign.byteimg.com/cover-" + (index + 1) + ".webp"
+  }));
+  videos[10].item_id = "invalid";
+  const rows = core.extractTalentVideoRowsFromResponse(
+    "https://compass.jinritemai.com/compass_api/shop/mall/market/author_rank?page_no=1",
+    {
+      data: {
+        rank_list: [{
+          rank_no: 3,
+          author_info: {
+            author_id: "887766554433221100",
+            nickname: "嵌套达人"
+          },
+          video_list: videos
+        }]
+      }
+    }
+  );
+
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].videos.length, 19);
+  assert.equal(rows[0].videos[10].index, 11, "dropping an invalid video must not shift later DOM positions");
+  assert.equal(rows[0].videos[4].id, "8000000000000000005");
+  assert.equal(rows[0].videos[5].id, "8000000000000000006");
+  assert.deepEqual(rows[0].videos[4].imageKeys, ["https://p6-compass-sign.byteimg.com/shared-cover.webp"]);
+  assert.deepEqual(rows[0].videos[5].imageKeys, ["https://p6-compass-sign.byteimg.com/shared-cover.webp"]);
+}
+
+{
+  const [row] = core.extractTalentVideoRowsFromResponse(
+    "/compass_api/shop/mall/market/author_rank",
+    {
+      data: {
+        list: [{
+          rank: 1,
+          author_name: "字段隔离达人",
+          video_list: [{
+            product_info: {
+              item_id: "3999999999999999999",
+              product_image: "https://p3-aio.ecombdimg.com/product.webp"
+            },
+            item_base_info: {
+              item_id: "7666666666666666666",
+              item_title: "真实视频",
+              item_cover: "https://p6-compass-sign.byteimg.com/real-video.webp"
+            }
+          }]
+        }]
+      }
+    }
+  );
+
+  assert.equal(row.videos[0].id, "7666666666666666666", "a nested product item_id must never become the video ID");
+  assert.equal(row.videos[0].title, "真实视频");
+  assert.deepEqual(row.videos[0].imageKeys, ["https://p6-compass-sign.byteimg.com/real-video.webp"]);
+}
+
+{
+  const rows = core.extractTalentVideoRowsFromResponse(
+    "/compass_api/shop/mall/market/author_rank",
+    {
+      data: {
+        list: [{
+          rank: 1,
+          author_name: "数字 ID 达人",
+          video_list: [{
+            item_id: 7666666666666666666,
+            item_title: "已丢失精度的视频",
+            item_cover: "https://p6-compass-sign.byteimg.com/rounded.webp"
+          }]
+        }]
+      }
+    }
+  );
+
+  assert.deepEqual(rows, [], "numeric long IDs must be rejected because JSON has already lost precision");
+}
+
 console.log("core tests passed");

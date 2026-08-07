@@ -15,6 +15,12 @@
     contexts: new Map(),
     activeContextKey: "",
     activeGeneration: 0,
+    talentContexts: new Map(),
+    activeTalentContextKey: "",
+    activeTalentGeneration: 0,
+    latestTalentRequestGeneration: 0,
+    talentHoverBinding: null,
+    talentHoverToken: 0,
     requestGeneration: 0,
     clickToken: 0,
     clipboardCapture: null,
@@ -22,12 +28,18 @@
     maxContexts: 12
   };
   const MAX_RESPONSE_BYTES = 1500000;
+  const responseRequestMeta = new WeakMap();
+  const internalResponseReads = new WeakSet();
 
   const diagnostics = {
-    version: "2026-08-06-product-fiber-v5",
+    version: "2026-08-08-talent-top20-v1",
     capturedRequests: [],
     parsedRecordCount: 0,
     records: [],
+    talentRowCount: 0,
+    talentVideoCount: 0,
+    talentRows: [],
+    lastTalentMatch: null,
     lastClickSnapshot: null,
     lastMatch: null,
     lastProductMatch: null,
@@ -47,6 +59,12 @@
         records: this.records.slice(),
         activeContextKey: state.activeContextKey,
         activeGeneration: state.activeGeneration,
+        activeTalentContextKey: state.activeTalentContextKey,
+        activeTalentGeneration: state.activeTalentGeneration,
+        talentRowCount: this.talentRowCount,
+        talentVideoCount: this.talentVideoCount,
+        talentRows: this.talentRows.slice(),
+        lastTalentMatch: this.lastTalentMatch,
         lastClickSnapshot: this.lastClickSnapshot,
         lastMatch: this.lastMatch,
         lastProductMatch: this.lastProductMatch,
@@ -155,6 +173,16 @@
     }
   }
 
+  function isTalentAuthorRankUrl(url) {
+    try {
+      const parsed = new URL(String(url || ""), window.location.href);
+      return parsed.hostname === "compass.jinritemai.com"
+        && parsed.pathname === "/compass_api/shop/mall/market/author_rank";
+    } catch (_err) {
+      return false;
+    }
+  }
+
   function refreshNetworkResources() {
     if (!performance || typeof performance.getEntriesByType !== "function") return;
 
@@ -212,6 +240,21 @@
       id: product.id,
       targetUrl: product.targetUrl,
       imageCount: (product.imageKeys || []).length
+    };
+  }
+
+  function summariseTalentRow(row) {
+    return {
+      authorId: row.authorId || "",
+      authorName: row.authorName || "",
+      rank: row.rank,
+      videos: (row.videos || []).map(video => ({
+        index: video.index,
+        id: video.id,
+        title: video.title || "",
+        targetUrl: video.targetUrl,
+        imageCount: (video.imageKeys || []).length
+      }))
     };
   }
 
@@ -319,12 +362,54 @@
     meta.bodyFingerprint = bodyFingerprint(body);
     meta.contextKey = requestContextKey(meta);
     meta.generation = ++state.requestGeneration;
+    if (isTalentAuthorRankUrl(meta.url)) {
+      state.latestTalentRequestGeneration = meta.generation;
+      state.activeTalentContextKey = meta.contextKey;
+      state.activeTalentGeneration = 0;
+      state.talentContexts.delete(meta.contextKey);
+      state.talentHoverBinding = null;
+      diagnostics.talentRowCount = 0;
+      diagnostics.talentVideoCount = 0;
+      diagnostics.talentRows = [];
+    }
     return Boolean(meta.contextKey);
   }
 
   function activeRecords() {
     const context = state.contexts.get(state.activeContextKey);
     return context ? context.records : [];
+  }
+
+  function activeTalentRows() {
+    const context = state.talentContexts.get(state.activeTalentContextKey);
+    if (!context || context.generation !== state.latestTalentRequestGeneration) return [];
+    return context.rows;
+  }
+
+  function replaceTalentContextRows(meta, rows) {
+    if (!meta || !meta.contextKey || !Array.isArray(rows)) return;
+    if (meta.generation !== state.latestTalentRequestGeneration) return;
+
+    const existing = state.talentContexts.get(meta.contextKey);
+    if (existing && existing.generation === meta.generation) {
+      const existingCount = existing.rows.reduce((total, row) => total + ((row && row.videos && row.videos.length) || 0), 0);
+      const nextCount = rows.reduce((total, row) => total + ((row && row.videos && row.videos.length) || 0), 0);
+      if (existingCount >= nextCount) return;
+    }
+
+    state.talentContexts.set(meta.contextKey, {
+      generation: meta.generation,
+      rows
+    });
+    while (state.talentContexts.size > state.maxContexts) {
+      state.talentContexts.delete(state.talentContexts.keys().next().value);
+    }
+    state.activeTalentContextKey = meta.contextKey;
+    state.activeTalentGeneration = meta.generation;
+    diagnostics.talentRowCount = rows.length;
+    diagnostics.talentVideoCount = rows.reduce((total, row) => total + ((row && row.videos && row.videos.length) || 0), 0);
+    diagnostics.talentRows = rows.map(summariseTalentRow).slice(0, 100);
+    console.log("[竞品助手] 已更新达人榜单视频数据:", diagnostics.talentVideoCount);
   }
 
   function replaceContextRecords(meta, records) {
@@ -357,6 +442,17 @@
       const url = (meta && meta.url) || meta || "";
       const stats = collectPayloadStats(payload);
       rememberPayloadStats(url, stats);
+      if (isTalentAuthorRankUrl(url)) {
+        if (meta && meta.responseOnly) {
+          rememberRequest(meta, 0, stats);
+          return;
+        }
+        const rows = core.extractTalentVideoRowsFromResponse(url, payload);
+        const videoCount = rows.reduce((total, row) => total + ((row && row.videos && row.videos.length) || 0), 0);
+        rememberRequest(meta, videoCount, stats);
+        replaceTalentContextRows(meta, rows);
+        return;
+      }
       const records = core.extractRecordsFromResponse(url || "", payload);
       rememberRequest(meta, records.length, stats);
       replaceContextRecords(meta, records);
@@ -502,12 +598,17 @@
       }
 
       return currentFetch.apply(this, args).then(response => {
+        if (response && (typeof response === "object" || typeof response === "function")) {
+          responseRequestMeta.set(response, requestMeta);
+        }
         requestMeta.status = response.status;
         const contentType = response.headers && response.headers.get && response.headers.get("content-type");
         const contentLength = response.headers && response.headers.get && response.headers.get("content-length");
         if (!isSuccessfulJsonResponse(requestMeta, contentType, contentLength)) return response;
         try {
-          response.clone().text().then(text => {
+          const clone = response.clone();
+          internalResponseReads.add(clone);
+          clone.text().then(text => {
             parseResponse(requestMeta, text);
           });
         } catch (_err) {
@@ -529,11 +630,27 @@
       bodyKeys: "",
       status: response && response.status
     };
-    return beginBusinessRequest(meta, undefined) ? meta : null;
+    if (!beginBusinessRequest(meta, undefined)) return null;
+    meta.responseOnly = true;
+    return meta;
   }
 
   function installResponseBodyHook() {
     if (typeof Response === "undefined" || !Response.prototype) return;
+
+    const currentClone = Response.prototype.clone;
+    if (typeof currentClone === "function" && currentClone.__doudianJumpHook !== "response-clone") {
+      const hookedClone = function () {
+        const clone = currentClone.apply(this, arguments);
+        const meta = responseRequestMeta.get(this);
+        if (meta && clone && (typeof clone === "object" || typeof clone === "function")) {
+          responseRequestMeta.set(clone, meta);
+        }
+        return clone;
+      };
+      hookedClone.__doudianJumpHook = "response-clone";
+      Response.prototype.clone = hookedClone;
+    }
 
     ["json", "text"].forEach(method => {
       const original = Response.prototype[method];
@@ -542,7 +659,11 @@
 
       const hookedResponseMethod = function () {
         const response = this;
-        const meta = responseMeta(response);
+        if (internalResponseReads.has(response)) {
+          internalResponseReads.delete(response);
+          return original.apply(response, arguments);
+        }
+        const meta = responseRequestMeta.get(response) || responseMeta(response);
         const result = original.apply(response, arguments);
         if (!meta || !result || typeof result.then !== "function") return result;
 
@@ -907,6 +1028,239 @@
     return parts.filter(Boolean).join(" ");
   }
 
+  function isTalentRankVideoPage() {
+    try {
+      const parsed = new URL(String(window.location.href || ""), "https://compass.jinritemai.com/");
+      const bodyText = String((document.body && document.body.innerText) || "");
+      return parsed.pathname === "/shop/chance/rank-talent"
+        && /短视频带货榜/.test(bodyText)
+        && /TOP20短视频/.test(bodyText);
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function isTalentVideoCell(cell) {
+    if (!cell || !cell.closest) return false;
+    const table = cell.closest("table");
+    const headers = table && table.querySelectorAll ? Array.from(table.querySelectorAll("thead th")) : [];
+    const header = headers[Number(cell.cellIndex)];
+    return Boolean(header && /TOP20短视频/.test(elementSignalText(header)));
+  }
+
+  function talentAuthorNameFromDom(rowElement) {
+    if (!rowElement || !rowElement.closest || !rowElement.querySelectorAll) return "";
+    const table = rowElement.closest("table");
+    const headers = table && table.querySelectorAll ? Array.from(table.querySelectorAll("thead th")) : [];
+    const accountIndex = headers.findIndex(header => /帐号/.test(elementSignalText(header)));
+    if (accountIndex < 0) return "";
+
+    const cells = Array.from(rowElement.querySelectorAll("td"));
+    const accountCell = cells[accountIndex];
+    const lines = String((accountCell && (accountCell.innerText || accountCell.textContent)) || "")
+      .split(/\n+/)
+      .map(line => line.replace(/\s+/g, " ").trim())
+      .filter(line => line && !/^粉丝数[：:]/.test(line));
+    return lines[0] || "";
+  }
+
+  function talentRowFromDom(rowElement) {
+    if (!rowElement) return null;
+    const text = String((rowElement.innerText || rowElement.textContent) || "").replace(/\s+/g, " ").trim();
+    const rows = activeTalentRows();
+    if (!text || rows.length === 0) return null;
+
+    const rankMatch = text.match(/^(\d{1,5})(?:\s|$)/);
+    const rank = rankMatch ? Number(rankMatch[1]) : null;
+    const namedRows = rows.filter(row => row.authorName);
+    if (namedRows.length > 0) {
+      const domAuthorName = talentAuthorNameFromDom(rowElement);
+      if (!domAuthorName) return null;
+      const namedMatches = namedRows.filter(row => {
+        if (String(row.authorName).replace(/\s+/g, " ").trim() !== domAuthorName) return false;
+        if (rank === null || row.rank === "" || row.rank === null || row.rank === undefined) return true;
+        return Number(row.rank) === rank;
+      });
+      return namedMatches.length === 1 ? namedMatches[0] : null;
+    }
+
+    const rankMatches = rank === null ? [] : rows.filter(row => Number(row.rank) === rank);
+    return rankMatches.length === 1 ? rankMatches[0] : null;
+  }
+
+  function imageIdentity(value) {
+    const normalized = core.normalizeImageUrl(value);
+    return normalized || "";
+  }
+
+  function elementImageIdentities(element) {
+    if (!element || !element.querySelectorAll) return [];
+    const identities = [];
+    Array.from(element.querySelectorAll("img")).forEach(image => {
+      [image.currentSrc, image.src].forEach(value => {
+        const identity = imageIdentity(value);
+        if (identity) identities.push(identity);
+      });
+    });
+    return Array.from(new Set(identities));
+  }
+
+  function talentVideoAtPosition(row, position, evidenceElement) {
+    if (!row || !Array.isArray(row.videos)) return null;
+    const matches = row.videos.filter(video => Number(video.index) === Number(position));
+    if (matches.length !== 1) return null;
+
+    const video = matches[0];
+    const expected = new Set((video.imageKeys || []).map(imageIdentity).filter(Boolean));
+    const observed = elementImageIdentities(evidenceElement);
+    if (expected.size === 0 || !observed.some(identity => expected.has(identity))) return null;
+    if (!/^\d{12,24}$/.test(String(video.id || ""))) return null;
+    if (video.targetUrl !== "https://www.douyin.com/video/" + video.id) return null;
+    return video;
+  }
+
+  function talentPortalVideoAtPosition(row, position, evidenceElement) {
+    const video = talentVideoAtPosition(row, position, evidenceElement);
+    if (!video) return null;
+
+    const observed = new Set(elementImageIdentities(evidenceElement));
+    const matchedIdentities = (video.imageKeys || [])
+      .map(imageIdentity)
+      .filter(identity => identity && observed.has(identity));
+    if (matchedIdentities.length === 0) return null;
+
+    const conflictingRow = activeTalentRows().some(candidateRow => {
+      if (candidateRow === row) return false;
+      return (candidateRow.videos || []).some(candidateVideo => {
+        return (candidateVideo.imageKeys || []).map(imageIdentity).some(identity => matchedIdentities.includes(identity));
+      });
+    });
+    return conflictingRow ? null : video;
+  }
+
+  function normalizeTalentTitle(value) {
+    return String(value || "").replace(/\s+/g, " ").trim();
+  }
+
+  function talentHoverCardVideoAtPosition(row, position, tip) {
+    const video = talentPortalVideoAtPosition(row, position, tip);
+    if (!video || !tip || !tip.querySelector) return null;
+
+    const titleNode = tip.querySelector("[class*='videoName']");
+    const cardTitle = normalizeTalentTitle(titleNode && (titleNode.innerText || titleNode.textContent));
+    const expectedTitle = normalizeTalentTitle(video.title);
+    if (!cardTitle || !expectedTitle || cardTitle !== expectedTitle) return null;
+
+    const observed = new Set(elementImageIdentities(tip));
+    const indistinguishable = (row.videos || []).some(candidate => {
+      if (Number(candidate.index) === Number(position)) return false;
+      if (normalizeTalentTitle(candidate.title) !== expectedTitle) return false;
+      return (candidate.imageKeys || []).map(imageIdentity).some(identity => observed.has(identity));
+    });
+    return indistinguishable ? null : video;
+  }
+
+  function talentTriggerBinding(trigger, kind) {
+    if (!trigger || !trigger.closest || !isTalentRankVideoPage()) return null;
+    const cell = trigger.closest("td");
+    const rowElement = trigger.closest("tr");
+    if (!isTalentVideoCell(cell) || !rowElement) return null;
+    const row = talentRowFromDom(rowElement);
+    if (!row) return null;
+
+    let position = null;
+    if (kind === "direct") {
+      const wrappers = Array.from(cell.querySelectorAll("[class*='videoWrapper']"));
+      position = wrappers.indexOf(trigger);
+      if (position < 0 || position > 1) return null;
+    }
+
+    return {
+      token: ++state.talentHoverToken,
+      kind,
+      row,
+      position,
+      contextKey: state.activeTalentContextKey,
+      generation: state.activeTalentGeneration,
+      deadline: Date.now() + 10000
+    };
+  }
+
+  function currentTalentHoverBinding(kind) {
+    const binding = state.talentHoverBinding;
+    if (!binding || binding.kind !== kind) return null;
+    if (binding.token !== state.talentHoverToken) return null;
+    if (binding.deadline < Date.now()) return null;
+    if (binding.contextKey !== state.activeTalentContextKey) return null;
+    if (binding.generation !== state.activeTalentGeneration) return null;
+    return binding;
+  }
+
+  function installTalentHoverHandler() {
+    document.addEventListener("mouseover", event => {
+      if (!isTalentRankVideoPage() || !event || !event.target || !event.target.closest) return;
+
+      const direct = event.target.closest("[class*='videoWrapper']");
+      if (direct) {
+        state.talentHoverBinding = talentTriggerBinding(direct, "direct");
+        return;
+      }
+
+      const more = event.target.closest("[class*='moreVideo']");
+      if (more) {
+        state.talentHoverBinding = talentTriggerBinding(more, "more");
+      }
+    }, true);
+  }
+
+  function talentMatchResult(record, reason) {
+    return {
+      claimed: true,
+      reason,
+      record: record || null
+    };
+  }
+
+  function findTalentVideoClick(target) {
+    if (!isTalentRankVideoPage() || !target || !target.closest) return null;
+
+    const direct = target.closest("[class*='videoWrapper']");
+    if (direct) {
+      const binding = talentTriggerBinding(direct, "direct");
+      const record = binding && talentVideoAtPosition(binding.row, binding.position, direct);
+      return talentMatchResult(record, record
+        ? "talent_direct_video"
+        : binding ? "talent_direct_evidence_mismatch" : "talent_direct_binding_missing");
+    }
+
+    const more = target.closest("[class*='moreVideo']");
+    if (more) {
+      return talentMatchResult(null, "talent_more_passthrough");
+    }
+
+    const gridItem = target.closest("[class*='videoItem']");
+    const grid = gridItem && gridItem.closest && gridItem.closest("[class*='coverList']");
+    if (gridItem && grid && grid.querySelectorAll) {
+      const binding = currentTalentHoverBinding("more");
+      const position = Array.from(grid.querySelectorAll("[class*='videoItem']")).indexOf(gridItem);
+      const record = binding && position >= 0
+        ? talentPortalVideoAtPosition(binding.row, position, gridItem)
+        : null;
+      return talentMatchResult(record, record ? "talent_more_grid_video" : "talent_more_grid_unresolved");
+    }
+
+    const tip = target.closest("[class*='videoTip']");
+    if (tip) {
+      const binding = currentTalentHoverBinding("direct");
+      const record = binding
+        ? talentHoverCardVideoAtPosition(binding.row, binding.position, tip)
+        : null;
+      return talentMatchResult(record, record ? "talent_hover_video" : "talent_hover_unresolved");
+    }
+
+    return null;
+  }
+
   function findCopyIdElement(container) {
     if (!container || !container.querySelectorAll) return null;
 
@@ -1127,6 +1481,21 @@
       "click",
       event => {
         if (isPlainLeftClick(event)) {
+          const talentMatch = findTalentVideoClick(event.target);
+          if (talentMatch && talentMatch.claimed) {
+            diagnostics.lastTalentMatch = {
+              reason: talentMatch.reason,
+              record: talentMatch.record ? summariseRecord(talentMatch.record) : null
+            };
+            if (talentMatch.record) {
+              event.preventDefault();
+              event.stopPropagation();
+              event.stopImmediatePropagation();
+              openTarget(talentMatch.record);
+            }
+            return;
+          }
+
           const productClick = findProductImageClick(event.target);
           if (productClick) {
             handleProductClick(event, productClick);
@@ -1184,6 +1553,7 @@
 
   installHookGuards();
   installHooks();
+  installTalentHoverHandler();
   installClickHandler();
   refreshNetworkResources();
 

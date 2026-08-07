@@ -141,6 +141,170 @@ function productRankItem(options) {
   };
 }
 
+function talentVideo(index, prefix = "7") {
+  const id = prefix + String(index + 1).padStart(18, "0");
+  return {
+    item_id: id,
+    item_title: "达人视频 " + (index + 1),
+    item_cover: "https://p6-compass-sign.byteimg.com/talent-" + prefix + "-" + (index + 1) + ".webp?x-expires=1"
+  };
+}
+
+function talentAuthor(options = {}) {
+  return {
+    rank: options.rank || 1,
+    author_id: options.authorId || "998877665544332211",
+    author_name: options.authorName || "测试达人",
+    video_list: options.videos || Array.from({ length: 20 }, (_, index) => talentVideo(index, options.prefix || "7"))
+  };
+}
+
+function makeTalentTableRow(options = {}) {
+  const authorName = options.authorName || "测试达人";
+  const rank = options.rank || 1;
+  const coverUrls = options.coverUrls || Array.from(
+    { length: 20 },
+    (_, index) => "https://p6-compass-sign.byteimg.com/talent-7-" + (index + 1) + ".webp?from=dom"
+  );
+  const headers = Array.from({ length: 10 }, (_, index) => {
+    if (index === 1) return makeElement("帐号");
+    if (index === 8) return makeElement("TOP20短视频");
+    return makeElement("列" + index);
+  });
+  const table = {
+    querySelectorAll(selector) {
+      return selector === "thead th" ? headers : [];
+    }
+  };
+  const row = makeElement(rank + "\n" + authorName + "\n粉丝数：1000\n+17");
+  const cell = makeElement("");
+  cell.cellIndex = 8;
+  cell.closest = selector => {
+    if (selector.includes("table")) return table;
+    if (selector.includes("tr") || selector.includes("[role='row']")) return row;
+    return null;
+  };
+  const cells = Array.from({ length: 10 }, (_, index) => makeElement(index === 1 ? authorName + "\n粉丝数：1000" : ""));
+  cells[8] = cell;
+  cells.forEach((tableCell, index) => {
+    tableCell.cellIndex = index;
+    if (tableCell === cell) return;
+    tableCell.closest = selector => {
+      if (selector.includes("table")) return table;
+      if (selector.includes("tr") || selector.includes("[role='row']")) return row;
+      return null;
+    };
+  });
+
+  function coverImage(url) {
+    const image = makeElement("", { tagName: "IMG", currentSrc: url, src: url });
+    image.closest = selector => {
+      if (selector.includes("td") || selector.includes("[role='cell']")) return cell;
+      if (selector.includes("tr") || selector.includes("[role='row']")) return row;
+      return null;
+    };
+    return image;
+  }
+
+  const direct = [0, 1].map(index => {
+    const image = coverImage(coverUrls[index]);
+    const wrapper = makeElement("");
+    wrapper.className = "videoWrapper-fx9vcu coverImg-Gp9f5u";
+    wrapper.parentElement = cell;
+    wrapper.querySelectorAll = selector => selector === "img" ? [image] : [];
+    wrapper.closest = selector => {
+      if (selector.includes("videoWrapper")) return wrapper;
+      if (selector.includes("td") || selector.includes("[role='cell']")) return cell;
+      if (selector.includes("tr") || selector.includes("[role='row']")) return row;
+      return null;
+    };
+    image.parentElement = wrapper;
+    image.closest = selector => {
+      if (selector.includes("videoWrapper")) return wrapper;
+      if (selector.includes("img,video,picture")) return image;
+      if (selector.includes("td") || selector.includes("[role='cell']")) return cell;
+      if (selector.includes("tr") || selector.includes("[role='row']")) return row;
+      return null;
+    };
+    return { wrapper, image };
+  });
+  const moreImage = coverImage(coverUrls[2]);
+  const more = makeElement("+17");
+  more.className = "moreVideo-ksvwMV";
+  more.parentElement = cell;
+  more.querySelectorAll = selector => selector === "img" ? [moreImage] : [];
+  more.closest = selector => {
+    if (selector.includes("moreVideo")) return more;
+    if (selector.includes("td") || selector.includes("[role='cell']")) return cell;
+    if (selector.includes("tr") || selector.includes("[role='row']")) return row;
+    return null;
+  };
+  cell.querySelectorAll = selector => selector.includes("videoWrapper") ? direct.map(item => item.wrapper) : [];
+  row.querySelectorAll = selector => {
+    if (selector.includes("td") || selector.includes("[role='cell']")) return cells;
+    if (selector === "img") return direct.map(item => item.image).concat(moreImage);
+    if (selector === "a[href]" || selector === "*") return [];
+    return [];
+  };
+  row.closest = selector => {
+    if (selector.includes("tr") || selector.includes("[role='row']")) return row;
+    if (selector.includes("table")) return table;
+    return null;
+  };
+
+  return { row, cell, table, direct, more, coverUrls };
+}
+
+function makeTalentHoverCard(coverUrl, title = "达人视频") {
+  const image = makeElement("", { tagName: "IMG", currentSrc: coverUrl, src: coverUrl });
+  const titleNode = makeElement(title);
+  titleNode.className = "videoName-PobG6x";
+  const card = makeElement("带货短视频 " + title);
+  card.className = "videoTip-yQsYRb";
+  card.querySelectorAll = selector => selector === "img" ? [image] : [];
+  card.querySelector = selector => selector.includes("videoName") ? titleNode : null;
+  image.parentElement = card;
+  image.closest = selector => {
+    if (selector.includes("videoTip")) return card;
+    if (selector.includes("img,video,picture")) return image;
+    return null;
+  };
+  card.closest = selector => selector.includes("videoTip") ? card : null;
+  return { card, image };
+}
+
+function makeTalentGrid(coverUrls) {
+  const list = makeElement("");
+  list.className = "coverList-_Ow5UM";
+  const items = coverUrls.map(url => {
+    const image = makeElement("", { tagName: "IMG", currentSrc: url, src: url });
+    const item = makeElement("");
+    item.className = "cover-gfn2FX videoItem-M83_mu";
+    item.parentElement = list;
+    item.querySelectorAll = selector => selector === "img" ? [image] : [];
+    item.closest = selector => {
+      if (selector.includes("videoItem")) return item;
+      if (selector.includes("coverList")) return list;
+      return null;
+    };
+    image.parentElement = item;
+    image.closest = selector => {
+      if (selector.includes("videoItem")) return item;
+      if (selector.includes("coverList")) return list;
+      if (selector.includes("img,video,picture")) return image;
+      return null;
+    };
+    return { item, image };
+  });
+  list.querySelectorAll = selector => {
+    if (selector.includes("videoItem")) return items.map(value => value.item);
+    if (selector === "img") return items.map(value => value.image);
+    return [];
+  };
+  list.closest = selector => selector.includes("coverList") ? list : null;
+  return { list, items };
+}
+
 function makeRow(copyElement, image) {
   const row = makeElement("图文榜单 当前行", {});
   row.querySelectorAll = selector => {
@@ -151,14 +315,14 @@ function makeRow(copyElement, image) {
   return row;
 }
 
-function createHarness() {
+function createHarness(options = {}) {
   const listeners = {};
   const requests = [];
   const pendingWindows = [];
   const clipboardWrites = [];
   let clipboard = "old clipboard";
   class ResponseMock {
-    constructor(url, payload) {
+    constructor(url, payload, rawText) {
       this.url = url;
       this.status = 200;
       this.headers = {
@@ -167,6 +331,7 @@ function createHarness() {
         }
       };
       this.payload = payload;
+      this.rawText = rawText || JSON.stringify(payload);
     }
 
     json() {
@@ -174,7 +339,11 @@ function createHarness() {
     }
 
     text() {
-      return Promise.resolve(JSON.stringify(this.payload));
+      return Promise.resolve(this.rawText);
+    }
+
+    clone() {
+      return new ResponseMock(this.url, this.payload, this.rawText);
     }
   }
   class XMLHttpRequestMock {
@@ -183,9 +352,14 @@ function createHarness() {
     send() {}
   }
 
+  const pageHref = options.href || "https://compass.jinritemai.com/shop/chance/rank";
   const document = {
     documentElement: {},
-    body: { innerText: "排名 1 的旧 ID 7311111111111111111" },
+    body: {
+      innerText: options.bodyText || (pageHref.includes("rank-talent")
+        ? "达人榜单 短视频带货榜 TOP20短视频"
+        : "排名 1 的旧 ID 7311111111111111111")
+    },
     addEventListener(name, handler) {
       listeners[name] = handler;
     },
@@ -194,7 +368,7 @@ function createHarness() {
     }
   };
   const window = {
-    location: { href: "https://compass.jinritemai.com/shop/chance/rank" },
+    location: { href: pageHref },
     fetch(url) {
       const request = deferred();
       request.url = url;
@@ -241,15 +415,24 @@ function createHarness() {
 
   return {
     context,
-    click(target) {
-      const event = {
+    click(target, eventOptions = {}) {
+      const event = Object.assign({
         target,
         button: 0,
-        preventDefault() {},
-        stopPropagation() {},
-        stopImmediatePropagation() {}
-      };
+        defaultPrevented: false,
+        propagationStopped: false,
+        immediatePropagationStopped: false,
+        preventDefault() { this.defaultPrevented = true; },
+        stopPropagation() { this.propagationStopped = true; },
+        stopImmediatePropagation() { this.immediatePropagationStopped = true; }
+      }, eventOptions);
       listeners.click(event);
+      return event;
+    },
+    mouseover(target) {
+      const event = { target };
+      if (listeners.mouseover) listeners.mouseover(event);
+      return event;
     },
     requests,
     fetchBeforeHook,
@@ -270,7 +453,354 @@ async function flush() {
   await new Promise(resolve => setTimeout(resolve, 0));
 }
 
+async function loadTalentRank(harness, authors, query = "page_no=1&operate_type=0") {
+  const request = harness.context.window.fetch(
+    "/compass_api/shop/mall/market/author_rank?" + query
+  );
+  harness.requests[harness.requests.length - 1].resolve(response({ data: { list: authors } }));
+  await request;
+  await flush();
+}
+
 const tests = [];
+
+tests.push((async () => {
+  const harness = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-talent"
+  });
+  const author = talentAuthor();
+  const row = makeTalentTableRow();
+  await loadTalentRank(harness, [author]);
+
+  harness.click(row.direct[1].image);
+
+  const state = harness.context.window.__doudianJumpAssistant.getState();
+  assert.equal(
+    harness.pendingWindows.length,
+    1,
+    "the second visible talent video must open exactly once: " + JSON.stringify(state)
+  );
+  assert.equal(harness.pendingWindows[0].url, "https://www.douyin.com/video/7000000000000000002");
+  assert.equal(state.talentVideoCount, 20);
+  assert.equal(state.talentRows[0].videos[19].id, "7000000000000000020");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-talent"
+  });
+  const row = makeTalentTableRow();
+  const card = makeTalentHoverCard(row.coverUrls[0], "达人视频 1");
+  await loadTalentRank(harness, [talentAuthor()]);
+
+  harness.mouseover(row.direct[0].image);
+  harness.click(card.image);
+
+  assert.equal(harness.pendingWindows.length, 1, "the single-video hover card must use its trigger video");
+  assert.equal(harness.pendingWindows[0].url, "https://www.douyin.com/video/7000000000000000001");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-talent"
+  });
+  const row = makeTalentTableRow();
+  const grid = makeTalentGrid(row.coverUrls);
+  await loadTalentRank(harness, [talentAuthor()]);
+
+  harness.mouseover(row.more);
+  harness.mouseover(grid.items[19].image);
+  harness.click(grid.items[19].image);
+
+  assert.equal(harness.pendingWindows.length, 1, "the twentieth +17 grid video must open exactly once");
+  assert.equal(harness.pendingWindows[0].url, "https://www.douyin.com/video/7000000000000000020");
+})());
+
+tests.push((async () => {
+  const harness = createHarness();
+  const row = makeTalentTableRow();
+  await loadTalentRank(harness, [talentAuthor()]);
+
+  harness.click(row.direct[0].image);
+
+  assert.equal(harness.pendingWindows.length, 0, "talent video handling must remain disabled outside rank-talent");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({ href: "https://compass.jinritemai.com/shop/chance/rank-talent" });
+  const oldRequest = harness.context.window.fetch(
+    "/compass_api/shop/mall/market/author_rank?page_no=1&operate_type=0"
+  );
+  const newRequest = harness.context.window.fetch(
+    "/compass_api/shop/mall/market/author_rank?page_no=2&operate_type=0"
+  );
+  harness.requests[1].resolve(response({
+    data: { list: [talentAuthor({ rank: 21, authorName: "新页达人", prefix: "8" })] }
+  }));
+  await newRequest;
+  await flush();
+  harness.requests[0].resolve(response({
+    data: { list: [talentAuthor({ rank: 1, authorName: "旧页达人", prefix: "7" })] }
+  }));
+  await oldRequest;
+  await flush();
+
+  const row = makeTalentTableRow({
+    rank: 21,
+    authorName: "新页达人",
+    coverUrls: Array.from(
+      { length: 20 },
+      (_, index) => "https://p6-compass-sign.byteimg.com/talent-8-" + (index + 1) + ".webp?from=dom"
+    )
+  });
+  harness.click(row.direct[1].image);
+
+  const state = harness.context.window.__doudianJumpAssistant.getState();
+  assert.equal(state.activeTalentGeneration, 2, "an older response must not replace the latest talent request");
+  assert.equal(harness.pendingWindows[0].url, "https://www.douyin.com/video/8000000000000000002");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({ href: "https://compass.jinritemai.com/shop/chance/rank-talent" });
+  const oldUrl = "https://compass.jinritemai.com/compass_api/shop/mall/market/author_rank?page_no=1&operate_type=0";
+  const newUrl = "https://compass.jinritemai.com/compass_api/shop/mall/market/author_rank?page_no=2&operate_type=0";
+  const oldRequest = harness.context.window.fetch(oldUrl);
+  const newRequest = harness.context.window.fetch(newUrl);
+
+  harness.requests[1].resolve(new harness.context.Response(newUrl, {
+    data: { list: [talentAuthor({ rank: 21, authorName: "响应新页达人", prefix: "8" })] }
+  }));
+  const newResponse = await newRequest;
+  await newResponse.json();
+  await flush();
+
+  harness.requests[0].resolve(new harness.context.Response(oldUrl, {
+    data: { list: [talentAuthor({ rank: 1, authorName: "响应旧页达人", prefix: "7" })] }
+  }));
+  const oldResponse = await oldRequest;
+  await oldResponse.json();
+  await flush();
+
+  const state = harness.context.window.__doudianJumpAssistant.getState();
+  assert.match(state.activeTalentContextKey, /page_no=2/, "Response hooks must retain the original request generation");
+  assert.equal(state.talentRows[0].authorName, "响应新页达人");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({ href: "https://compass.jinritemai.com/shop/chance/rank-talent" });
+  const firstUrl = "https://compass.jinritemai.com/compass_api/shop/mall/market/author_rank?page_no=1";
+  const secondUrl = "https://compass.jinritemai.com/compass_api/shop/mall/market/author_rank?page_no=2";
+  const firstRequest = harness.context.window.fetch(firstUrl);
+  harness.requests[0].resolve(new harness.context.Response(firstUrl, {
+    data: { list: [talentAuthor({ authorName: "克隆旧页达人" })] }
+  }));
+  const firstResponse = await firstRequest;
+  const delayedPageClone = firstResponse.clone();
+  await flush();
+
+  const secondRequest = harness.context.window.fetch(secondUrl);
+  harness.requests[1].resolve(new harness.context.Response(secondUrl, {
+    data: { list: [talentAuthor({ rank: 21, authorName: "克隆新页达人", prefix: "8" })] }
+  }));
+  const secondResponse = await secondRequest;
+  await secondResponse.json();
+  await flush();
+
+  await delayedPageClone.json();
+  await flush();
+
+  const state = harness.context.window.__doudianJumpAssistant.getState();
+  assert.match(state.activeTalentContextKey, /page_no=2/, "page-created clones must retain original request metadata");
+  assert.equal(state.talentRows[0].authorName, "克隆新页达人");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({ href: "https://compass.jinritemai.com/shop/chance/rank-talent" });
+  const url = "https://compass.jinritemai.com/compass_api/shop/mall/market/author_rank?page_no=1";
+  const stringAuthor = talentAuthor({ authorName: "无损 ID 达人" });
+  const numericAuthor = JSON.parse(JSON.stringify(stringAuthor));
+  numericAuthor.video_list.forEach(video => { video.item_id = Number(video.item_id); });
+  const rawText = JSON.stringify({ data: { list: [stringAuthor] } })
+    .replace(/"item_id":"(\d{12,24})"/g, '"item_id":$1');
+  const request = harness.context.window.fetch(url);
+  harness.requests[0].resolve(new harness.context.Response(
+    url,
+    { data: { list: [numericAuthor] } },
+    rawText
+  ));
+  const responseValue = await request;
+  await responseValue.json();
+  await flush();
+
+  const state = harness.context.window.__doudianJumpAssistant.getState();
+  assert.equal(state.talentVideoCount, 20, "a rounded parsed duplicate must not erase lossless raw-text records");
+  assert.equal(state.talentRows[0].videos[0].id, "7000000000000000001");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({ href: "https://compass.jinritemai.com/shop/chance/rank-talent" });
+  const query = "page_no=1&operate_type=0";
+  const oldRow = makeTalentTableRow({ authorName: "同条件旧达人" });
+  await loadTalentRank(harness, [talentAuthor({ authorName: "同条件旧达人" })], query);
+
+  const refreshRequest = harness.context.window.fetch(
+    "/compass_api/shop/mall/market/author_rank?" + query
+  );
+  harness.click(oldRow.direct[0].image);
+  assert.equal(harness.pendingWindows.length, 0, "a same-key refresh must hide the previous generation while pending");
+
+  harness.requests[harness.requests.length - 1].resolve(response({
+    data: { list: [talentAuthor({ authorName: "同条件新达人", prefix: "8" })] }
+  }));
+  await refreshRequest;
+  await flush();
+
+  const newRow = makeTalentTableRow({
+    authorName: "同条件新达人",
+    coverUrls: Array.from(
+      { length: 20 },
+      (_, index) => "https://p6-compass-sign.byteimg.com/talent-8-" + (index + 1) + ".webp?from=dom"
+    )
+  });
+  harness.click(newRow.direct[0].image);
+  assert.equal(harness.pendingWindows[0].url, "https://www.douyin.com/video/8000000000000000001");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({ href: "https://compass.jinritemai.com/shop/chance/rank-talent" });
+  const row = makeTalentTableRow();
+  await loadTalentRank(harness, [talentAuthor()]);
+
+  const event = harness.click(row.more);
+
+  assert.equal(harness.pendingWindows.length, 0, "+17 itself must retain the Compass popover behavior");
+  assert.equal(event.defaultPrevented, false);
+})());
+
+tests.push((async () => {
+  const harness = createHarness({ href: "https://compass.jinritemai.com/shop/chance/rank-talent" });
+  const row = makeTalentTableRow({
+    coverUrls: Array.from({ length: 20 }, (_, index) => "https://example.invalid/wrong-" + index + ".webp")
+  });
+  await loadTalentRank(harness, [talentAuthor()]);
+
+  harness.click(row.direct[0].image);
+
+  assert.equal(harness.pendingWindows.length, 0, "a row position without matching cover evidence must not jump");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({ href: "https://compass.jinritemai.com/shop/chance/rank-talent" });
+  const row = makeTalentTableRow({ rank: 1, authorName: "页面新达人" });
+  await loadTalentRank(harness, [talentAuthor({ rank: 1, authorName: "缓存旧达人" })]);
+
+  harness.click(row.direct[0].image);
+
+  assert.equal(harness.pendingWindows.length, 0, "the same rank must not override a mismatched author name");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({ href: "https://compass.jinritemai.com/shop/chance/rank-talent" });
+  const row = makeTalentTableRow({ rank: 1, authorName: "达人旗舰店" });
+  await loadTalentRank(harness, [talentAuthor({ rank: 1, authorName: "达人" })]);
+
+  harness.click(row.direct[0].image);
+
+  assert.equal(harness.pendingWindows.length, 0, "an author-name substring must not count as an exact row match");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({ href: "https://compass.jinritemai.com/shop/chance/rank-talent" });
+  const rowA = makeTalentTableRow({ rank: 1, authorName: "达人甲" });
+  const coversB = Array.from(
+    { length: 20 },
+    (_, index) => "https://p6-compass-sign.byteimg.com/talent-8-" + (index + 1) + ".webp?from=dom"
+  );
+  const rowB = makeTalentTableRow({ rank: 2, authorName: "达人乙", coverUrls: coversB });
+  const gridA = makeTalentGrid(rowA.coverUrls);
+  const gridB = makeTalentGrid(rowB.coverUrls);
+  await loadTalentRank(harness, [
+    talentAuthor({ rank: 1, authorName: "达人甲", prefix: "7" }),
+    talentAuthor({ rank: 2, authorName: "达人乙", prefix: "8" })
+  ]);
+
+  harness.mouseover(rowA.more);
+  harness.mouseover(rowB.more);
+  harness.click(gridA.items[19].image);
+  assert.equal(harness.pendingWindows.length, 0, "an old portal must not reuse a newer row binding");
+
+  harness.click(gridB.items[19].image);
+  assert.equal(harness.pendingWindows.length, 1);
+  assert.equal(harness.pendingWindows[0].url, "https://www.douyin.com/video/8000000000000000020");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({ href: "https://compass.jinritemai.com/shop/chance/rank-talent" });
+  const videosA = Array.from({ length: 20 }, (_, index) => talentVideo(index, "7"));
+  const videosB = Array.from({ length: 20 }, (_, index) => talentVideo(index, "8"));
+  videosB[19].item_cover = videosA[19].item_cover;
+  const coversA = videosA.map(video => video.item_cover.replace("?x-expires=1", "?from=dom"));
+  const coversB = videosB.map(video => video.item_cover.replace("?x-expires=1", "?from=dom"));
+  const rowA = makeTalentTableRow({ rank: 1, authorName: "同封面达人甲", coverUrls: coversA });
+  const rowB = makeTalentTableRow({ rank: 2, authorName: "同封面达人乙", coverUrls: coversB });
+  const oldGrid = makeTalentGrid(coversA);
+  await loadTalentRank(harness, [
+    talentAuthor({ rank: 1, authorName: "同封面达人甲", videos: videosA }),
+    talentAuthor({ rank: 2, authorName: "同封面达人乙", videos: videosB })
+  ]);
+
+  harness.mouseover(rowA.more);
+  harness.mouseover(rowB.more);
+  harness.click(oldGrid.items[19].image);
+
+  assert.equal(harness.pendingWindows.length, 0, "a same-cover old portal must not inherit another row's binding");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({ href: "https://compass.jinritemai.com/shop/chance/rank-talent" });
+  const videos = Array.from({ length: 20 }, (_, index) => talentVideo(index));
+  videos[5].item_cover = videos[6].item_cover;
+  const coverUrls = videos.map(video => video.item_cover.replace("?x-expires=1", "?from=dom"));
+  const row = makeTalentTableRow({ coverUrls });
+  const grid = makeTalentGrid(coverUrls);
+  await loadTalentRank(harness, [talentAuthor({ videos })]);
+
+  harness.mouseover(row.more);
+  harness.click(grid.items[5].image);
+
+  assert.equal(harness.pendingWindows.length, 1, "duplicate covers must still resolve by the bound grid position");
+  assert.equal(harness.pendingWindows[0].url, "https://www.douyin.com/video/7000000000000000006");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({ href: "https://compass.jinritemai.com/shop/chance/rank-talent" });
+  const videos = Array.from({ length: 20 }, (_, index) => talentVideo(index));
+  videos[1].item_cover = videos[0].item_cover;
+  const coverUrls = videos.map(video => video.item_cover.replace("?x-expires=1", "?from=dom"));
+  const row = makeTalentTableRow({ coverUrls });
+  const staleCard = makeTalentHoverCard(coverUrls[0], videos[0].item_title);
+  const currentCard = makeTalentHoverCard(coverUrls[1], videos[1].item_title);
+  await loadTalentRank(harness, [talentAuthor({ videos })]);
+
+  harness.mouseover(row.direct[0].image);
+  harness.mouseover(row.direct[1].image);
+  harness.click(staleCard.image);
+  assert.equal(harness.pendingWindows.length, 0, "a stale same-cover hover card must not use the latest position");
+
+  harness.click(currentCard.image);
+  assert.equal(harness.pendingWindows.length, 1);
+  assert.equal(harness.pendingWindows[0].url, "https://www.douyin.com/video/7000000000000000002");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({ href: "https://compass.jinritemai.com/shop/chance/rank-talent" });
+  const row = makeTalentTableRow();
+  await loadTalentRank(harness, [talentAuthor()]);
+
+  harness.click(row.direct[0].image, { ctrlKey: true });
+
+  assert.equal(harness.pendingWindows.length, 0, "modified clicks must remain untouched");
+})());
 
 tests.push((async () => {
   const harness = createHarness();
