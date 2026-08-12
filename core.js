@@ -648,6 +648,59 @@
     return dedupeRecords(records);
   }
 
+  function isBaiyingGraphicRankUrl(sourceUrl) {
+    try {
+      const parsed = new URL(String(sourceUrl || ""), "https://compass.jinritemai.com/");
+      if (parsed.hostname !== "compass.jinritemai.com") return false;
+      return parsed.pathname.replace(/\/+$/, "") === "/compass_api/graphic/lander/interface/18598";
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function baiyingCellString(container, key) {
+    if (!isObject(container) || Array.isArray(container)) return "";
+    const cell = container[key];
+    const value = isObject(cell) && !Array.isArray(cell) ? cell.value : null;
+    const text = isObject(value) && !Array.isArray(value) ? value.value_str : null;
+    return typeof text === "string" ? text.trim() : "";
+  }
+
+  function extractBaiyingGraphicRecordsFromResponse(sourceUrl, payload) {
+    if (!isBaiyingGraphicRankUrl(sourceUrl)) return [];
+    const rows = payload
+      && payload.data
+      && payload.data.rpc_data
+      && payload.data.rpc_data.data;
+    if (!Array.isArray(rows)) return [];
+
+    return rows.map(row => {
+      const graphic = row && row.cell_info && row.cell_info.graphic;
+      if (!isObject(graphic) || Array.isArray(graphic)) return null;
+
+      const id = baiyingCellString(graphic, "graphic_id_value");
+      if (!/^\d{12,24}$/.test(id)) return null;
+
+      const cover = normalizeImageUrl(baiyingCellString(graphic, "graphic_cover_value"));
+      if (!cover) return null;
+
+      return {
+        kind: "graphic",
+        id,
+        ids: [id],
+        title: baiyingCellString(graphic, "graphic_title_value"),
+        authorName: baiyingCellString(graphic, "graphic_author_name_value"),
+        publishTime: baiyingCellString(graphic, "graphic_publish_ts_value"),
+        targetUrl: douyinNoteUrlFromId(id),
+        candidateUrls: [],
+        targetDecision: { reason: "baiying_graphic_id" },
+        imageKeys: [cover],
+        products: [],
+        sourceUrl: String(sourceUrl || "")
+      };
+    }).filter(Boolean);
+  }
+
   function isTalentVideoRankUrl(sourceUrl) {
     try {
       const parsed = new URL(String(sourceUrl || ""), "https://compass.jinritemai.com/");
@@ -875,6 +928,80 @@
     return byTarget.size === 1 ? byTarget.values().next().value : null;
   }
 
+  function mediaIdentity(value) {
+    const normalized = normalizeImageUrl(value);
+    if (!normalized) return "";
+
+    try {
+      const parsed = new URL(normalized);
+      if (!/(?:douyinpic\.com|byteimg\.com|pstatp\.com)$/i.test(parsed.hostname)) return normalized;
+      return decodeURIComponent(parsed.pathname).replace(/~tplv-[^/]+$/i, "");
+    } catch (_err) {
+      return normalized;
+    }
+  }
+
+  function explainBaiyingGraphicMatchForSnapshot(snapshot, records) {
+    const candidates = (Array.isArray(records) ? records : []).filter(record => {
+      const id = String((record && record.id) || "");
+      return record
+        && record.kind === "graphic"
+        && /^\d{12,24}$/.test(id)
+        && record.targetUrl === douyinNoteUrlFromId(id);
+    });
+    const snapshotText = String((snapshot && snapshot.text) || "");
+    const observedImages = new Set(((snapshot && snapshot.imageUrls) || []).map(mediaIdentity).filter(Boolean));
+    const imageMatches = candidates.filter(record => (
+      (record.imageKeys || []).map(mediaIdentity).some(identity => observedImages.has(identity))
+    ));
+
+    if (imageMatches.length === 1) {
+      const imageRecord = imageMatches[0];
+      const imageTitleMatches = !imageRecord.title || titleMatchesSnapshot(imageRecord.title, snapshotText);
+      const competingTitleMatches = candidates.filter(record => (
+        record !== imageRecord && titleMatchesSnapshot(record.title, snapshotText)
+      ));
+      if (!imageTitleMatches && competingTitleMatches.length > 0) {
+        return { reason: "baiying_graphic_conflict", record: null };
+      }
+      return { reason: "baiying_graphic_cover", record: imageMatches[0] };
+    }
+
+    let narrowed = imageMatches.length > 0 ? imageMatches : candidates;
+    const titleMatches = narrowed.filter(record => titleMatchesSnapshot(record.title, snapshotText));
+    if (titleMatches.length > 0) narrowed = titleMatches;
+
+    if (narrowed.length > 1) {
+      const textIdentity = normalizeMatchText(snapshotText);
+      const authorMatches = narrowed.filter(record => {
+        const author = normalizeMatchText(record.authorName);
+        return author && textIdentity.includes(author);
+      });
+      if (authorMatches.length > 0) narrowed = authorMatches;
+    }
+
+    if (narrowed.length > 1) {
+      const publishMatches = narrowed.filter(record => {
+        const publishTime = String(record.publishTime || "").trim();
+        return publishTime && snapshotText.includes(publishTime);
+      });
+      if (publishMatches.length > 0) narrowed = publishMatches;
+    }
+
+    const record = uniqueRecord(narrowed);
+    if (record) {
+      return {
+        reason: imageMatches.length > 0 ? "baiying_graphic_row_evidence" : "baiying_graphic_title",
+        record
+      };
+    }
+
+    return {
+      reason: narrowed.length > 1 ? "baiying_graphic_ambiguous" : "baiying_graphic_unresolved",
+      record: null
+    };
+  }
+
   function uniqueProduct(products) {
     const byTarget = new Map();
     products.forEach(product => {
@@ -1029,9 +1156,11 @@
   return {
     normalizeImageUrl,
     extractRecordsFromResponse,
+    extractBaiyingGraphicRecordsFromResponse,
     extractTalentVideoRowsFromResponse,
     findBestRecordForSnapshot,
     explainMatchForSnapshot,
+    explainBaiyingGraphicMatchForSnapshot,
     explainProductMatchForSnapshot,
     createSnapshotFromElement,
     isDouyinContentUrl,

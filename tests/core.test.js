@@ -1,6 +1,49 @@
 const assert = require("node:assert/strict");
 const core = require("../core.js");
 
+function baiyingCellValue(value) {
+  return {
+    cell_type: 1,
+    children: [],
+    value: { unit: 1, value_str: value }
+  };
+}
+
+function baiyingGraphicRow(options = {}) {
+  const id = options.id === undefined ? "7649281197138406011" : options.id;
+  const title = options.title === undefined ? "百应图文作品" : options.title;
+  const cover = options.cover || "https://p6-compass-sign.byteimg.com/baiying-work.webp?x-expires=1";
+  const authorName = options.authorName || "百应达人";
+  const publishTime = options.publishTime || "2026/06/09 14:37:45";
+  return {
+    cell_info: {
+      graphic: {
+        graphic_id_value: baiyingCellValue(id),
+        graphic_title_value: baiyingCellValue(title),
+        graphic_cover_value: baiyingCellValue(cover),
+        graphic_author_id_value: baiyingCellValue("60964180324"),
+        graphic_author_name_value: baiyingCellValue(authorName),
+        graphic_publish_ts_value: baiyingCellValue(publishTime),
+        graphic_img_children: {
+          cell_type: 4,
+          children: [{ cell_info: { img: { img_value: baiyingCellValue(cover) } } }]
+        }
+      },
+      product: {
+        product_children: {
+          cell_type: 4,
+          children: [{
+            cell_info: {
+              product_id: { product_id_value: baiyingCellValue("3820939314917933334") },
+              product_img: { product_img_value: baiyingCellValue("https://p6-hadad-sign.byteimg.com/product.webp") }
+            }
+          }]
+        }
+      }
+    }
+  };
+}
+
 const videoPayload = {
   data: {
     list: [
@@ -882,6 +925,118 @@ const productGraphicPayload = {
   );
 
   assert.deepEqual(rows, [], "numeric long IDs must be rejected because JSON has already lost precision");
+}
+
+{
+  const sourceUrl = "https://compass.jinritemai.com/compass_api/graphic/lander/interface/18598";
+  const payload = {
+    data: {
+      rpc_data: {
+        data: [
+          baiyingGraphicRow(),
+          baiyingGraphicRow({
+            id: "7669720462696356281",
+            title: "",
+            cover: "https://p9-compass-sign.byteimg.com/baiying-empty-title.webp?x-signature=2",
+            authorName: "空标题达人",
+            publishTime: "2026/08/03 16:32:33"
+          })
+        ],
+        page_result: { page_no: 1, page_size: 10, total: 100 }
+      }
+    }
+  };
+  const records = core.extractBaiyingGraphicRecordsFromResponse(sourceUrl, payload);
+
+  assert.equal(records.length, 2);
+  assert.deepEqual(records[0], {
+    kind: "graphic",
+    id: "7649281197138406011",
+    ids: ["7649281197138406011"],
+    title: "百应图文作品",
+    authorName: "百应达人",
+    publishTime: "2026/06/09 14:37:45",
+    targetUrl: "https://www.douyin.com/note/7649281197138406011",
+    candidateUrls: [],
+    targetDecision: { reason: "baiying_graphic_id" },
+    imageKeys: ["https://p6-compass-sign.byteimg.com/baiying-work.webp"],
+    products: [],
+    sourceUrl
+  });
+  assert.equal(records[0].ids.includes("3820939314917933334"), false, "product IDs must stay outside the work record");
+  assert.equal(records[1].title, "", "an empty API title must not discard an otherwise identifiable row");
+  assert.deepEqual(
+    core.extractBaiyingGraphicRecordsFromResponse("/compass_api/graphic/lander/interface/18572", payload),
+    [],
+    "only the observed ranking-list interface may produce Baiying graphic records"
+  );
+}
+
+{
+  const sourceUrl = "/compass_api/graphic/lander/interface/18598";
+  const records = core.extractBaiyingGraphicRecordsFromResponse(sourceUrl, {
+    data: {
+      rpc_data: {
+        data: [
+          baiyingGraphicRow({ id: 7649281197138406011 }),
+          baiyingGraphicRow({ id: "short" })
+        ]
+      }
+    }
+  });
+  assert.deepEqual(records, [], "numeric or malformed graphic IDs must be rejected instead of rounded or guessed");
+}
+
+{
+  const sourceUrl = "/compass_api/graphic/lander/interface/18598";
+  const first = baiyingGraphicRow({ title: "重复标题", cover: "https://p6-compass-sign.byteimg.com/one.webp" });
+  const second = baiyingGraphicRow({
+    id: "7669720462696356281",
+    title: "重复标题",
+    cover: "https://p6-compass-sign.byteimg.com/two.webp",
+    authorName: "另一个达人",
+    publishTime: "2026/08/03 16:32:33"
+  });
+  const records = core.extractBaiyingGraphicRecordsFromResponse(sourceUrl, {
+    data: { rpc_data: { data: [first, second] } }
+  });
+
+  const coverMatch = core.explainBaiyingGraphicMatchForSnapshot({
+    imageUrls: ["https://p9-compass-sign.byteimg.com/two.webp?from=dom"],
+    text: "重复标题 另一个达人 发布时间:2026/08/03 16:32:33"
+  }, records);
+  assert.equal(coverMatch.reason, "baiying_graphic_cover");
+  assert.equal(coverMatch.record.id, "7669720462696356281");
+
+  const ambiguousTitle = core.explainBaiyingGraphicMatchForSnapshot({ imageUrls: [], text: "重复标题" }, records);
+  assert.equal(ambiguousTitle.reason, "baiying_graphic_ambiguous");
+  assert.equal(ambiguousTitle.record, null);
+}
+
+{
+  const sourceUrl = "/compass_api/graphic/lander/interface/18598";
+  const records = core.extractBaiyingGraphicRecordsFromResponse(sourceUrl, {
+    data: {
+      rpc_data: {
+        data: [
+          baiyingGraphicRow({ title: "图文作品甲", cover: "https://p6-compass-sign.byteimg.com/work-a.webp" }),
+          baiyingGraphicRow({
+            id: "7669720462696356281",
+            title: "图文作品乙",
+            cover: "https://p6-compass-sign.byteimg.com/work-b.webp",
+            authorName: "达人乙"
+          })
+        ]
+      }
+    }
+  });
+  const conflict = core.explainBaiyingGraphicMatchForSnapshot({
+    imageUrls: ["https://p9-compass-sign.byteimg.com/work-a.webp"],
+    text: "图文作品乙 达人乙"
+  }, records);
+
+  assert.equal(conflict.reason, "baiying_graphic_conflict");
+  assert.equal(conflict.record, null, "conflicting row evidence must fail closed even when the cover is unique");
 }
 
 console.log("core tests passed");

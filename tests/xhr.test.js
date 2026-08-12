@@ -159,6 +159,107 @@ function talentAuthor(options = {}) {
   };
 }
 
+function baiyingCellValue(value) {
+  return { cell_type: 1, children: [], value: { unit: 1, value_str: value } };
+}
+
+function baiyingGraphicRow(options = {}) {
+  const id = options.id || "7649281197138406011";
+  const title = options.title === undefined ? "百应图文作品" : options.title;
+  const cover = options.cover || "https://p6-compass-sign.byteimg.com/baiying-work.webp?x-expires=1";
+  const authorName = options.authorName || "百应达人";
+  const publishTime = options.publishTime || "2026/06/09 14:37:45";
+  return {
+    cell_info: {
+      graphic: {
+        graphic_id_value: baiyingCellValue(id),
+        graphic_title_value: baiyingCellValue(title),
+        graphic_cover_value: baiyingCellValue(cover),
+        graphic_author_id_value: baiyingCellValue("60964180324"),
+        graphic_author_name_value: baiyingCellValue(authorName),
+        graphic_publish_ts_value: baiyingCellValue(publishTime)
+      },
+      product: {
+        product_children: {
+          children: [{ cell_info: { product_id: { product_id_value: baiyingCellValue("3820939314917933334") } } }]
+        }
+      }
+    }
+  };
+}
+
+function baiyingGraphicPayload(rows) {
+  return {
+    data: {
+      rpc_data: {
+        BaseResp: { StatusCode: 0, StatusMessage: "" },
+        data: rows,
+        page_result: { page_no: 1, page_size: 10, total: 100 },
+        st: 0
+      }
+    },
+    message: "success",
+    st: 0
+  };
+}
+
+function makeBaiyingGraphicTableRow(options = {}) {
+  const title = options.title === undefined ? "百应图文作品" : options.title;
+  const coverUrl = options.coverUrl || "https://p9-compass-sign.byteimg.com/baiying-work.webp?from=dom";
+  const authorName = options.authorName || "百应达人";
+  const publishTime = options.publishTime || "2026/06/09 14:37:45";
+  const headers = [
+    makeElement("排名"),
+    makeElement("图文信息"),
+    makeElement("相关商品"),
+    makeElement("结算有效成交金额")
+  ];
+  const table = { querySelectorAll(selector) { return selector === "thead th" ? headers : []; } };
+  const row = makeElement("1\n" + title + "\n" + authorName + "\n发布时间:" + publishTime);
+  const infoCell = makeElement("");
+  infoCell.cellIndex = 1;
+  infoCell.closest = selector => {
+    if (selector.includes("table")) return table;
+    if (selector.includes("tr") || selector.includes("[role='row']")) return row;
+    return null;
+  };
+  const coverWrapper = makeElement("");
+  coverWrapper.className = "videoCover-Acs5YT";
+  const coverImage = makeElement("", { tagName: "IMG", currentSrc: coverUrl, src: coverUrl, isContent: true });
+  const titleTarget = makeElement(title, { isContent: true });
+  titleTarget.className = "ecom-dorami-info-card-title-content";
+
+  coverWrapper.querySelectorAll = selector => selector === "img" ? [coverImage] : [];
+  coverWrapper.closest = selector => {
+    if (selector.includes("videoCover") || selector.includes("graphicCover")) return coverWrapper;
+    if (selector.includes("td") || selector.includes("[role='cell']")) return infoCell;
+    if (selector.includes("tr") || selector.includes("[role='row']")) return row;
+    return null;
+  };
+  coverImage.parentElement = coverWrapper;
+  coverImage.closest = selector => {
+    if (selector.includes("videoCover") || selector.includes("graphicCover")) return coverWrapper;
+    if (selector.includes("img,video,picture")) return coverImage;
+    if (selector.includes("td") || selector.includes("[role='cell']")) return infoCell;
+    if (selector.includes("tr") || selector.includes("[role='row']")) return row;
+    return null;
+  };
+  titleTarget.closest = selector => {
+    if (selector.includes("info-card-title-content") || selector.includes("graphicTitle")) return titleTarget;
+    if (selector.includes("td") || selector.includes("[role='cell']")) return infoCell;
+    if (selector.includes("tr") || selector.includes("[role='row']")) return row;
+    return null;
+  };
+  row.querySelectorAll = selector => {
+    if (selector === "img") return [coverImage];
+    if (selector === "a[href]" || selector === "*" || selector === "td") return selector === "td" ? [makeElement("1"), infoCell] : [];
+    return [];
+  };
+  row.closest = selector => selector.includes("table") ? table : (selector.includes("tr") ? row : null);
+
+  return { row, infoCell, coverWrapper, coverImage, titleTarget };
+}
+
 function makeTalentTableRow(options = {}) {
   const authorName = options.authorName || "测试达人";
   const rank = options.rank || 1;
@@ -462,7 +563,104 @@ async function loadTalentRank(harness, authors, query = "page_no=1&operate_type=
   await flush();
 }
 
+async function loadBaiyingGraphicRank(harness, rows, pageNo = 1) {
+  const body = JSON.stringify({
+    execute_option: {},
+    rpc_execute_info: {
+      request_body: JSON.stringify({
+        date_info: { date_type: 20, begin_date: "2026/08/11 00:00:00", end_date: "2026/08/11 00:00:00" },
+        first_cid: "1000003282",
+        second_cid: "0",
+        page_info: { sort_field: "", is_asc: false, page_no: pageNo, page_size: 10 }
+      })
+    }
+  });
+  const request = harness.context.window.fetch(
+    "/compass_api/graphic/lander/interface/18598",
+    { method: "POST", body }
+  );
+  harness.requests[harness.requests.length - 1].resolve(response(baiyingGraphicPayload(rows)));
+  await request;
+  await flush();
+}
+
 const tests = [];
+
+tests.push((async () => {
+  const harness = createHarness({
+    href: "https://compass.jinritemai.com/talent/graphic/graphic-rank",
+    bodyText: "图文 图文榜单 图文排行榜 Top100"
+  });
+  const row = makeBaiyingGraphicTableRow();
+  await loadBaiyingGraphicRank(harness, [baiyingGraphicRow()]);
+
+  const coverEvent = harness.click(row.coverImage);
+  const titleEvent = harness.click(row.titleTarget);
+
+  assert.equal(harness.pendingWindows.length, 2, "both the Baiying graphic cover and title should open the exact note");
+  assert.equal(harness.pendingWindows[0].url, "https://www.douyin.com/note/7649281197138406011");
+  assert.equal(harness.pendingWindows[1].url, "https://www.douyin.com/note/7649281197138406011");
+  assert.equal(coverEvent.defaultPrevented, true);
+  assert.equal(titleEvent.defaultPrevented, true);
+  const state = harness.context.window.__doudianJumpAssistant.getState();
+  assert.equal(state.baiyingGraphicRecordCount, 1);
+  assert.equal(state.baiyingGraphicRecords[0].id, "7649281197138406011");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({
+    href: "https://compass.jinritemai.com/talent/graphic/graphic-rank",
+    bodyText: "图文 图文榜单 图文排行榜 Top100"
+  });
+  const first = harness.context.window.fetch("/compass_api/graphic/lander/interface/18598", {
+    method: "POST",
+    body: JSON.stringify({ page_info: { page_no: 1 }, first_cid: "1" })
+  });
+  const second = harness.context.window.fetch("/compass_api/graphic/lander/interface/18598", {
+    method: "POST",
+    body: JSON.stringify({ page_info: { page_no: 2 }, first_cid: "1" })
+  });
+  harness.requests[1].resolve(response(baiyingGraphicPayload([
+    baiyingGraphicRow({ id: "7669720462696356281", title: "第二页作品", cover: "https://p6-compass-sign.byteimg.com/page-two.webp" })
+  ])));
+  await second;
+  await flush();
+  harness.requests[0].resolve(response(baiyingGraphicPayload([baiyingGraphicRow()] )));
+  await first;
+  await flush();
+
+  const row = makeBaiyingGraphicTableRow({ title: "第二页作品", coverUrl: "https://p9-compass-sign.byteimg.com/page-two.webp?from=dom" });
+  harness.click(row.titleTarget);
+  assert.equal(harness.pendingWindows.length, 1, "an older response must not replace the latest Baiying graphic page");
+  assert.equal(harness.pendingWindows[0].url, "https://www.douyin.com/note/7669720462696356281");
+  assert.equal(harness.context.window.__doudianJumpAssistant.getState().activeBaiyingGraphicGeneration, 2);
+})());
+
+tests.push((async () => {
+  const harness = createHarness({
+    href: "https://compass.jinritemai.com/talent/graphic/graphic-rank",
+    bodyText: "图文 图文榜单 图文排行榜 Top100"
+  });
+  const row = makeBaiyingGraphicTableRow({ title: "重复标题", coverUrl: "https://p9-compass-sign.byteimg.com/shared.webp" });
+  await loadBaiyingGraphicRank(harness, [
+    baiyingGraphicRow({ title: "重复标题", cover: "https://p6-compass-sign.byteimg.com/shared.webp" }),
+    baiyingGraphicRow({ id: "7669720462696356281", title: "重复标题", cover: "https://p6-compass-sign.byteimg.com/shared.webp" })
+  ]);
+
+  const event = harness.click(row.titleTarget);
+  assert.equal(harness.pendingWindows.length, 0, "ambiguous Baiying rows must fail closed");
+  assert.equal(event.defaultPrevented, false, "failed matching must preserve the page's own behavior");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({ href: "https://compass.jinritemai.com/shop/chance/rank" });
+  const row = makeBaiyingGraphicTableRow();
+  await loadBaiyingGraphicRank(harness, [baiyingGraphicRow()]);
+
+  harness.click(row.coverImage);
+  harness.click(row.titleTarget, { ctrlKey: true });
+  assert.equal(harness.pendingWindows.length, 0, "Baiying handling must stay disabled outside its exact route and for modified clicks");
+})());
 
 tests.push((async () => {
   const harness = createHarness({

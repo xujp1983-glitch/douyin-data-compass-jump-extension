@@ -21,6 +21,10 @@
     latestTalentRequestGeneration: 0,
     talentHoverBinding: null,
     talentHoverToken: 0,
+    baiyingGraphicContexts: new Map(),
+    activeBaiyingGraphicContextKey: "",
+    activeBaiyingGraphicGeneration: 0,
+    latestBaiyingGraphicRequestGeneration: 0,
     requestGeneration: 0,
     clickToken: 0,
     clipboardCapture: null,
@@ -32,7 +36,7 @@
   const internalResponseReads = new WeakSet();
 
   const diagnostics = {
-    version: "2026-08-08-talent-top20-v6",
+    version: "2026-08-12-baiying-graphic-v1",
     capturedRequests: [],
     parsedRecordCount: 0,
     records: [],
@@ -40,6 +44,9 @@
     talentVideoCount: 0,
     talentRows: [],
     lastTalentMatch: null,
+    baiyingGraphicRecordCount: 0,
+    baiyingGraphicRecords: [],
+    lastBaiyingGraphicMatch: null,
     lastClickSnapshot: null,
     lastMatch: null,
     lastProductMatch: null,
@@ -65,6 +72,11 @@
         talentVideoCount: this.talentVideoCount,
         talentRows: this.talentRows.slice(),
         lastTalentMatch: this.lastTalentMatch,
+        activeBaiyingGraphicContextKey: state.activeBaiyingGraphicContextKey,
+        activeBaiyingGraphicGeneration: state.activeBaiyingGraphicGeneration,
+        baiyingGraphicRecordCount: this.baiyingGraphicRecordCount,
+        baiyingGraphicRecords: this.baiyingGraphicRecords.slice(),
+        lastBaiyingGraphicMatch: this.lastBaiyingGraphicMatch,
         lastClickSnapshot: this.lastClickSnapshot,
         lastMatch: this.lastMatch,
         lastProductMatch: this.lastProductMatch,
@@ -165,8 +177,9 @@
     const text = String(url || "");
     try {
       const parsed = new URL(text, window.location.href);
-      return parsed.hostname === "compass.jinritemai.com"
-        && /\/(?:compass_)?api\//i.test(parsed.pathname)
+      if (parsed.hostname !== "compass.jinritemai.com") return false;
+      if (parsed.pathname.replace(/\/+$/, "") === "/compass_api/graphic/lander/interface/18598") return true;
+      return /\/(?:compass_)?api\//i.test(parsed.pathname)
         && /rank|board(?:_list)?|flow_more/i.test(parsed.pathname);
     } catch (_err) {
       return false;
@@ -205,6 +218,26 @@
   function isTalentVideoRankRequest(url) {
     return isTalentAuthorRankUrl(url)
       || (isTalentRankRoute() && isTalentCommonRankUrl(url));
+  }
+
+  function isBaiyingGraphicRankRoute() {
+    try {
+      const parsed = new URL(String(window.location.href || ""), "https://compass.jinritemai.com/");
+      return parsed.pathname.replace(/\/+$/, "") === "/talent/graphic/graphic-rank";
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function isBaiyingGraphicRankRequest(url) {
+    if (!isBaiyingGraphicRankRoute()) return false;
+    try {
+      const parsed = new URL(String(url || ""), window.location.href);
+      return parsed.hostname === "compass.jinritemai.com"
+        && parsed.pathname.replace(/\/+$/, "") === "/compass_api/graphic/lander/interface/18598";
+    } catch (_err) {
+      return false;
+    }
   }
 
   function refreshNetworkResources() {
@@ -279,6 +312,17 @@
         targetUrl: video.targetUrl,
         imageCount: (video.imageKeys || []).length
       }))
+    };
+  }
+
+  function summariseBaiyingGraphicRecord(record) {
+    return {
+      id: record.id,
+      title: record.title || "",
+      authorName: record.authorName || "",
+      publishTime: record.publishTime || "",
+      targetUrl: record.targetUrl,
+      imageCount: (record.imageKeys || []).length
     };
   }
 
@@ -396,6 +440,14 @@
       diagnostics.talentVideoCount = 0;
       diagnostics.talentRows = [];
     }
+    if (isBaiyingGraphicRankRequest(meta.url)) {
+      state.latestBaiyingGraphicRequestGeneration = meta.generation;
+      state.activeBaiyingGraphicContextKey = meta.contextKey;
+      state.activeBaiyingGraphicGeneration = 0;
+      state.baiyingGraphicContexts.delete(meta.contextKey);
+      diagnostics.baiyingGraphicRecordCount = 0;
+      diagnostics.baiyingGraphicRecords = [];
+    }
     return Boolean(meta.contextKey);
   }
 
@@ -408,6 +460,35 @@
     const context = state.talentContexts.get(state.activeTalentContextKey);
     if (!context || context.generation !== state.latestTalentRequestGeneration) return [];
     return context.rows;
+  }
+
+  function activeBaiyingGraphicRecords() {
+    const context = state.baiyingGraphicContexts.get(state.activeBaiyingGraphicContextKey);
+    if (!context || context.generation !== state.latestBaiyingGraphicRequestGeneration) return [];
+    return context.records;
+  }
+
+  function replaceBaiyingGraphicContextRecords(meta, records) {
+    if (!meta || !meta.contextKey || !Array.isArray(records)) return;
+    if (meta.generation !== state.latestBaiyingGraphicRequestGeneration) return;
+
+    const byTarget = new Map();
+    records.forEach(record => {
+      if (record && record.targetUrl) byTarget.set(record.targetUrl, record);
+    });
+    const deduped = Array.from(byTarget.values());
+    state.baiyingGraphicContexts.set(meta.contextKey, {
+      generation: meta.generation,
+      records: deduped
+    });
+    while (state.baiyingGraphicContexts.size > state.maxContexts) {
+      state.baiyingGraphicContexts.delete(state.baiyingGraphicContexts.keys().next().value);
+    }
+    state.activeBaiyingGraphicContextKey = meta.contextKey;
+    state.activeBaiyingGraphicGeneration = meta.generation;
+    diagnostics.baiyingGraphicRecordCount = deduped.length;
+    diagnostics.baiyingGraphicRecords = deduped.map(summariseBaiyingGraphicRecord).slice(0, 100);
+    console.log("[竞品助手] 已更新百应图文榜数据:", deduped.length);
   }
 
   function replaceTalentContextRows(meta, rows) {
@@ -470,6 +551,16 @@
       const url = (meta && meta.url) || meta || "";
       const stats = collectPayloadStats(payload);
       rememberPayloadStats(url, stats);
+      if (isBaiyingGraphicRankRequest(url)) {
+        if (meta && meta.responseOnly) {
+          rememberRequest(meta, 0, stats);
+          return;
+        }
+        const records = core.extractBaiyingGraphicRecordsFromResponse(url, payload);
+        rememberRequest(meta, records.length, stats);
+        replaceBaiyingGraphicContextRecords(meta, records);
+        return;
+      }
       if (isTalentVideoRankRequest(url)) {
         if (meta && meta.responseOnly) {
           rememberRequest(meta, 0, stats);
@@ -1334,6 +1425,38 @@
     return null;
   }
 
+  function isBaiyingGraphicInfoCell(cell) {
+    if (!cell || !cell.closest) return false;
+    const table = cell.closest("table");
+    const headers = table && table.querySelectorAll ? Array.from(table.querySelectorAll("thead th")) : [];
+    const header = headers[Number(cell.cellIndex)];
+    return Boolean(header && /图文信息/.test(elementSignalText(header)));
+  }
+
+  function findBaiyingGraphicClick(target) {
+    if (!isBaiyingGraphicRankRoute() || !target || !target.closest) return null;
+
+    const cover = target.closest("[class*='videoCover'],[class*='graphicCover']");
+    const title = target.closest("[class*='info-card-title-content'],[class*='graphicTitle']");
+    const surface = cover || title;
+    if (!surface) return null;
+
+    const cell = target.closest("td,[role='cell']");
+    const row = target.closest("tr,[role='row']");
+    if (!cell || !row || !isBaiyingGraphicInfoCell(cell)) {
+      return { claimed: true, reason: "baiying_graphic_surface_outside_info", record: null, snapshot: null };
+    }
+
+    const snapshot = core.createSnapshotFromElement(target);
+    const result = core.explainBaiyingGraphicMatchForSnapshot(snapshot, activeBaiyingGraphicRecords());
+    return {
+      claimed: true,
+      reason: (result && result.reason) || "baiying_graphic_unresolved",
+      record: result && result.record || null,
+      snapshot
+    };
+  }
+
   function findCopyIdElement(container) {
     if (!container || !container.querySelectorAll) return null;
 
@@ -1554,6 +1677,22 @@
       "click",
       event => {
         if (isPlainLeftClick(event)) {
+          const baiyingGraphicMatch = findBaiyingGraphicClick(event.target);
+          if (baiyingGraphicMatch && baiyingGraphicMatch.claimed) {
+            diagnostics.lastClickSnapshot = baiyingGraphicMatch.snapshot;
+            diagnostics.lastBaiyingGraphicMatch = {
+              reason: baiyingGraphicMatch.reason,
+              record: baiyingGraphicMatch.record ? summariseBaiyingGraphicRecord(baiyingGraphicMatch.record) : null
+            };
+            if (baiyingGraphicMatch.record) {
+              event.preventDefault();
+              event.stopPropagation();
+              event.stopImmediatePropagation();
+              openTarget(baiyingGraphicMatch.record);
+            }
+            return;
+          }
+
           const talentMatch = findTalentVideoClick(event.target);
           if (talentMatch && talentMatch.claimed) {
             diagnostics.lastTalentMatch = {
