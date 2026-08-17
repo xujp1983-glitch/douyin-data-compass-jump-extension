@@ -18,7 +18,7 @@
 本项目不通过 Chrome Web Store 或 Microsoft Edge Add-ons 分发，需要使用浏览器开发者模式安装。
 
 1. 打开 [Releases](https://github.com/xujp1983-glitch/douyin-data-compass-jump-extension/releases/latest)。
-2. 下载名称为 `创新跳转插件-vX.Y.Z.zip` 的发布包，不要下载 GitHub 自动生成的 Source code 压缩包。
+2. 下载名称为 `innovation-jump-extension-vX.Y.Z.zip` 的发布包，不要下载 GitHub 自动生成的 Source code 压缩包。
 3. 解压 ZIP，确认版本文件夹内可以直接看到 `manifest.json`。
 4. Chrome 打开 `chrome://extensions/`；Edge 打开 `edge://extensions/`。
 5. 开启“开发者模式”，点击“加载已解压的扩展程序”。
@@ -77,4 +77,3 @@ bash scripts/package-release.sh
 ## 许可证
 
 本项目采用 [MIT License](LICENSE)。
-

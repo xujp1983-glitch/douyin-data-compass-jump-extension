@@ -32,10 +32,14 @@ jobs:
         run: |
           version="$(node -e 'console.log(require("./manifest.json").version)')"
           archive="releases/创新跳转插件-v${version}.zip"
-          shasum -a 256 "$archive" | tee "${archive}.sha256"
+          public_archive="releases/innovation-jump-extension-v${version}.zip"
+          cp "$archive" "$public_archive"
+          (
+            cd releases
+            shasum -a 256 "$(basename "$public_archive")" > "$(basename "$public_archive").sha256"
+          )
           gh release create "${GITHUB_REF_NAME}" \
-            "$archive" \
-            "${archive}.sha256" \
+            "$public_archive" \
+            "${public_archive}.sha256" \
             --title "创新跳转插件 ${GITHUB_REF_NAME}" \
             --generate-notes
-
