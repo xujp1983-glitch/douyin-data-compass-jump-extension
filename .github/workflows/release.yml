@@ -1,0 +1,41 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Verify tag and manifest version
+        run: |
+          version="$(node -e 'console.log(require("./manifest.json").version)')"
+          test "${GITHUB_REF_NAME}" = "v${version}"
+      - name: Run tests
+        run: |
+          node tests/core.test.js
+          node tests/xhr.test.js
+          node tests/loader.test.js
+          bash tests/package-release.test.sh
+          bash tests/artifact-audit.test.sh
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="$(node -e 'console.log(require("./manifest.json").version)')"
+          archive="releases/创新跳转插件-v${version}.zip"
+          shasum -a 256 "$archive" | tee "${archive}.sha256"
+          gh release create "${GITHUB_REF_NAME}" \
+            "$archive" \
+            "${archive}.sha256" \
+            --title "创新跳转插件 ${GITHUB_REF_NAME}" \
+            --generate-notes
+
