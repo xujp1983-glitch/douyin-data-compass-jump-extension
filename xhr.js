@@ -25,6 +25,10 @@
     activeBaiyingGraphicContextKey: "",
     activeBaiyingGraphicGeneration: 0,
     latestBaiyingGraphicRequestGeneration: 0,
+    competitorVideoContexts: new Map(),
+    activeCompetitorVideoContextKey: "",
+    activeCompetitorVideoGeneration: 0,
+    latestCompetitorVideoRequestGeneration: 0,
     requestGeneration: 0,
     clickToken: 0,
     clipboardCapture: null,
@@ -34,9 +38,11 @@
   const MAX_RESPONSE_BYTES = 1500000;
   const responseRequestMeta = new WeakMap();
   const internalResponseReads = new WeakSet();
+  const guardedProperties = new WeakMap();
+  const xhrRequestMeta = new WeakMap();
 
   const diagnostics = {
-    version: "2026-08-12-baiying-graphic-v1",
+    version: "0.0.16",
     capturedRequests: [],
     parsedRecordCount: 0,
     records: [],
@@ -47,6 +53,9 @@
     baiyingGraphicRecordCount: 0,
     baiyingGraphicRecords: [],
     lastBaiyingGraphicMatch: null,
+    competitorVideoCount: 0,
+    competitorVideoRecords: [],
+    lastCompetitorVideoMatch: null,
     lastClickSnapshot: null,
     lastMatch: null,
     lastProductMatch: null,
@@ -77,6 +86,11 @@
         baiyingGraphicRecordCount: this.baiyingGraphicRecordCount,
         baiyingGraphicRecords: this.baiyingGraphicRecords.slice(),
         lastBaiyingGraphicMatch: this.lastBaiyingGraphicMatch,
+        activeCompetitorVideoContextKey: state.activeCompetitorVideoContextKey,
+        activeCompetitorVideoGeneration: state.activeCompetitorVideoGeneration,
+        competitorVideoCount: this.competitorVideoCount,
+        competitorVideoRecords: this.competitorVideoRecords.slice(),
+        lastCompetitorVideoMatch: this.lastCompetitorVideoMatch,
         lastClickSnapshot: this.lastClickSnapshot,
         lastMatch: this.lastMatch,
         lastProductMatch: this.lastProductMatch,
@@ -240,6 +254,26 @@
     }
   }
 
+  function isCompetitorVideoListRequest(url) {
+    try {
+      const parsed = new URL(String(url || ""), window.location.href);
+      return parsed.hostname === "compass.jinritemai.com"
+        && parsed.pathname.replace(/\/+$/, "")
+          === "/compass_api/shop/product/compete_product_detail/flow_source/flow_more";
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function isCompetitorVideoDetailRoute() {
+    try {
+      const parsed = new URL(String(window.location.href || ""), "https://compass.jinritemai.com/");
+      return parsed.pathname.replace(/\/+$/, "") === "/shop/chance/rank-product/detail";
+    } catch (_err) {
+      return false;
+    }
+  }
+
   function refreshNetworkResources() {
     if (!performance || typeof performance.getEntriesByType !== "function") return;
 
@@ -317,6 +351,18 @@
 
   function summariseBaiyingGraphicRecord(record) {
     return {
+      id: record.id,
+      title: record.title || "",
+      authorName: record.authorName || "",
+      publishTime: record.publishTime || "",
+      targetUrl: record.targetUrl,
+      imageCount: (record.imageKeys || []).length
+    };
+  }
+
+  function summariseCompetitorVideoRecord(record) {
+    return {
+      index: record.index,
       id: record.id,
       title: record.title || "",
       authorName: record.authorName || "",
@@ -448,6 +494,14 @@
       diagnostics.baiyingGraphicRecordCount = 0;
       diagnostics.baiyingGraphicRecords = [];
     }
+    if (isCompetitorVideoListRequest(meta.url)) {
+      state.latestCompetitorVideoRequestGeneration = meta.generation;
+      state.activeCompetitorVideoContextKey = meta.contextKey;
+      state.activeCompetitorVideoGeneration = 0;
+      state.competitorVideoContexts.delete(meta.contextKey);
+      diagnostics.competitorVideoCount = 0;
+      diagnostics.competitorVideoRecords = [];
+    }
     return Boolean(meta.contextKey);
   }
 
@@ -466,6 +520,41 @@
     const context = state.baiyingGraphicContexts.get(state.activeBaiyingGraphicContextKey);
     if (!context || context.generation !== state.latestBaiyingGraphicRequestGeneration) return [];
     return context.records;
+  }
+
+  function activeCompetitorVideoRecords() {
+    const context = state.competitorVideoContexts.get(state.activeCompetitorVideoContextKey);
+    if (!context || context.generation !== state.latestCompetitorVideoRequestGeneration) return [];
+    return context.records;
+  }
+
+  function replaceCompetitorVideoContextRecords(meta, records) {
+    if (!meta || !meta.contextKey || !Array.isArray(records)) return;
+    if (meta.generation !== state.latestCompetitorVideoRequestGeneration) return;
+
+    const existing = state.competitorVideoContexts.get(meta.contextKey);
+    if (existing && existing.generation === meta.generation
+      && existing.records.length >= records.length) {
+      return;
+    }
+
+    const byTarget = new Map();
+    records.forEach(record => {
+      if (record && record.targetUrl) byTarget.set(record.targetUrl, record);
+    });
+    const deduped = Array.from(byTarget.values());
+    state.competitorVideoContexts.set(meta.contextKey, {
+      generation: meta.generation,
+      records: deduped
+    });
+    while (state.competitorVideoContexts.size > state.maxContexts) {
+      state.competitorVideoContexts.delete(state.competitorVideoContexts.keys().next().value);
+    }
+    state.activeCompetitorVideoContextKey = meta.contextKey;
+    state.activeCompetitorVideoGeneration = meta.generation;
+    diagnostics.competitorVideoCount = deduped.length;
+    diagnostics.competitorVideoRecords = deduped.map(summariseCompetitorVideoRecord).slice(0, 100);
+    console.log("[竞品助手] 已更新竞品详情视频数据:", deduped.length);
   }
 
   function replaceBaiyingGraphicContextRecords(meta, records) {
@@ -561,6 +650,20 @@
         replaceBaiyingGraphicContextRecords(meta, records);
         return;
       }
+      if (isCompetitorVideoListRequest(url)) {
+        const records = core.extractCompetitorVideoRecordsFromResponse(url, payload);
+        rememberRequest(meta, records.length, stats);
+        if (records.length === 0) {
+          console.warn(
+            "[竞品助手] 竞品详情视频解析为 0，字段诊断:",
+            stats.idKeys || "-",
+            stats.keys || "-",
+            stats.samples || "-"
+          );
+        }
+        replaceCompetitorVideoContextRecords(meta, records);
+        return;
+      }
       if (isTalentVideoRankRequest(url)) {
         if (meta && meta.responseOnly) {
           rememberRequest(meta, 0, stats);
@@ -575,17 +678,33 @@
       const records = core.extractRecordsFromResponse(url || "", payload);
       rememberRequest(meta, records.length, stats);
       replaceContextRecords(meta, records);
-    } catch (_err) {
-      // Ignore business payloads that are not ranking lists.
+    } catch (err) {
+      if (isCompetitorVideoListRequest(meta && meta.url)) {
+        console.warn("[竞品助手] 竞品视频载荷处理失败:", String((err && err.message) || err));
+      }
     }
   }
 
   function parseResponse(meta, text) {
     if (!text || typeof text !== "string") return;
 
-    if (text.length > MAX_RESPONSE_BYTES) return;
+    if (text.length > MAX_RESPONSE_BYTES) {
+      if (isCompetitorVideoListRequest(meta && meta.url)) {
+        console.warn("[竞品助手] 竞品视频响应过大:", text.length);
+      }
+      return;
+    }
     const trimmed = text.trim();
-    if (!trimmed || (trimmed[0] !== "{" && trimmed[0] !== "[")) return;
+    if (!trimmed || (trimmed[0] !== "{" && trimmed[0] !== "[")) {
+      if (isCompetitorVideoListRequest(meta && meta.url)) {
+        console.warn(
+          "[竞品助手] 竞品视频响应不是直接 JSON:",
+          text.length,
+          JSON.stringify(trimmed.slice(0, 12))
+        );
+      }
+      return;
+    }
 
     try {
       const losslessIds = trimmed.replace(
@@ -593,8 +712,10 @@
         "$1\"$2\""
       );
       parsePayload(meta, JSON.parse(losslessIds));
-    } catch (_err) {
-      // Ignore non-JSON responses.
+    } catch (err) {
+      if (isCompetitorVideoListRequest(meta && meta.url)) {
+        console.warn("[竞品助手] 竞品视频 JSON 解析失败:", String((err && err.message) || err));
+      }
     }
   }
 
@@ -637,8 +758,10 @@
   }
 
   function installXhrHook() {
-    const currentOpen = XMLHttpRequest.prototype.open;
-    const currentSend = XMLHttpRequest.prototype.send;
+    const XhrConstructor = window.XMLHttpRequest;
+    if (typeof XhrConstructor !== "function" || !XhrConstructor.prototype) return;
+    const currentOpen = XhrConstructor.prototype.open;
+    const currentSend = XhrConstructor.prototype.send;
     if (currentOpen && currentOpen.__doudianJumpHook === "xhr-open"
       && currentSend && currentSend.__doudianJumpHook === "xhr-send") {
       diagnostics.hookHealth.xhr = "active";
@@ -652,6 +775,9 @@
     };
 
     const hookedSend = function () {
+      if (xhrRequestMeta.has(this)) {
+        return currentSend.apply(this, arguments);
+      }
       const meta = {
         url: this.__doudianJumpUrl,
         method: this.__doudianJumpMethod || "GET",
@@ -660,39 +786,53 @@
       if (!beginBusinessRequest(meta, arguments[0])) {
         return currentSend.apply(this, arguments);
       }
+      xhrRequestMeta.set(this, meta);
 
       this.addEventListener("loadend", () => {
+        xhrRequestMeta.delete(this);
         meta.status = this.status;
         const contentType = this.getResponseHeader && this.getResponseHeader("content-type");
         const contentLength = this.getResponseHeader && this.getResponseHeader("content-length");
-        if (!isSuccessfulJsonResponse(meta, contentType, contentLength)) return;
+        let responseTextLength = -1;
+        let responseTextSnapshot;
+        let responseSnapshot;
         try {
-          if (typeof this.responseText === "string" && this.responseText) {
-            parseResponse(meta, this.responseText);
-            return;
-          }
+          responseTextSnapshot = this.responseText;
+          responseTextLength = typeof responseTextSnapshot === "string" ? responseTextSnapshot.length : -2;
         } catch (_err) {
-          // Fall through to parsed responses when raw responseText is unavailable.
+          responseTextLength = -3;
+        }
+        const effectiveContentLength = responseTextLength >= 0 ? responseTextLength : contentLength;
+        if (!isSuccessfulJsonResponse(meta, contentType, effectiveContentLength)) return;
+        if (typeof responseTextSnapshot === "string" && responseTextSnapshot) {
+          parseResponse(meta, responseTextSnapshot);
+          return;
         }
 
         try {
-          if (this.response && typeof this.response === "object") {
-            parsePayload(meta, this.response);
-            return;
-          }
+          responseSnapshot = this.response;
         } catch (_err) {
-          // Keep the page request flow untouched if the response body is inaccessible.
+          responseSnapshot = undefined;
+        }
+        if (responseSnapshot && typeof responseSnapshot === "object") {
+          parsePayload(meta, responseSnapshot);
+          return;
         }
 
       });
 
-      return currentSend.apply(this, arguments);
+      try {
+        return currentSend.apply(this, arguments);
+      } catch (err) {
+        xhrRequestMeta.delete(this);
+        throw err;
+      }
     };
 
     hookedOpen.__doudianJumpHook = "xhr-open";
     hookedSend.__doudianJumpHook = "xhr-send";
-    XMLHttpRequest.prototype.open = hookedOpen;
-    XMLHttpRequest.prototype.send = hookedSend;
+    XhrConstructor.prototype.open = hookedOpen;
+    XhrConstructor.prototype.send = hookedSend;
     diagnostics.hookHealth.xhr = "active";
   }
 
@@ -755,9 +895,10 @@
   }
 
   function installResponseBodyHook() {
-    if (typeof Response === "undefined" || !Response.prototype) return;
+    const ResponseConstructor = window.Response;
+    if (typeof ResponseConstructor !== "function" || !ResponseConstructor.prototype) return;
 
-    const currentClone = Response.prototype.clone;
+    const currentClone = ResponseConstructor.prototype.clone;
     if (typeof currentClone === "function" && currentClone.__doudianJumpHook !== "response-clone") {
       const hookedClone = function () {
         const clone = currentClone.apply(this, arguments);
@@ -768,11 +909,11 @@
         return clone;
       };
       hookedClone.__doudianJumpHook = "response-clone";
-      Response.prototype.clone = hookedClone;
+      ResponseConstructor.prototype.clone = hookedClone;
     }
 
     ["json", "text"].forEach(method => {
-      const original = Response.prototype[method];
+      const original = ResponseConstructor.prototype[method];
       if (typeof original !== "function") return;
       if (original.__doudianJumpHook === "response-" + method) return;
 
@@ -797,7 +938,7 @@
         });
       };
       hookedResponseMethod.__doudianJumpHook = "response-" + method;
-      Response.prototype[method] = hookedResponseMethod;
+      ResponseConstructor.prototype[method] = hookedResponseMethod;
     });
     diagnostics.hookHealth.response = "active";
   }
@@ -837,34 +978,53 @@
     }
   }
 
-  function guardWritableMethod(target, name, marker) {
-    if (!target || target[marker]) return;
+  function guardWritableMethod(target, name) {
+    if (!target) return;
     const descriptor = Object.getOwnPropertyDescriptor(target, name);
+    const targetGuards = guardedProperties.get(target);
+    const activeGuard = targetGuards && targetGuards.get(name);
+    if (activeGuard && descriptor
+      && descriptor.get === activeGuard.get
+      && descriptor.set === activeGuard.set) {
+      return;
+    }
     if (descriptor && !descriptor.configurable) return;
 
     let current = target[name];
     try {
+      const get = function () {
+        return current;
+      };
+      const set = function (next) {
+        current = next;
+        if (!state.installingHooks) {
+          installHooks();
+          installHookGuards();
+        }
+      };
       Object.defineProperty(target, name, {
         configurable: true,
         enumerable: descriptor ? descriptor.enumerable : true,
-        get() {
-          return current;
-        },
-        set(next) {
-          current = next;
-          if (!state.installingHooks) installHooks();
-        }
+        get,
+        set
       });
-      Object.defineProperty(target, marker, { value: true, configurable: true });
+      const guards = targetGuards || new Map();
+      guards.set(name, { get, set });
+      if (!targetGuards) guardedProperties.set(target, guards);
     } catch (_err) {
       // Keep the initial hook even when a browser-owned property cannot be guarded.
     }
   }
 
   function installHookGuards() {
-    guardWritableMethod(window, "fetch", "__doudianJumpFetchGuard");
-    guardWritableMethod(XMLHttpRequest.prototype, "open", "__doudianJumpXhrOpenGuard");
-    guardWritableMethod(XMLHttpRequest.prototype, "send", "__doudianJumpXhrSendGuard");
+    guardWritableMethod(window, "fetch");
+    guardWritableMethod(window, "XMLHttpRequest");
+    guardWritableMethod(window, "Response");
+    const XhrConstructor = window.XMLHttpRequest;
+    if (typeof XhrConstructor === "function" && XhrConstructor.prototype) {
+      guardWritableMethod(XhrConstructor.prototype, "open");
+      guardWritableMethod(XhrConstructor.prototype, "send");
+    }
   }
 
   function installHooks() {
@@ -1457,6 +1617,40 @@
     };
   }
 
+  function isCompetitorVideoInfoCell(cell) {
+    if (!cell || !cell.closest) return false;
+    const table = cell.closest("table");
+    const headers = table && table.querySelectorAll ? Array.from(table.querySelectorAll("thead th")) : [];
+    const header = headers[Number(cell.cellIndex)];
+    return Boolean(header && /短视频信息/.test(elementSignalText(header)));
+  }
+
+  function findCompetitorVideoClick(target) {
+    if (!isCompetitorVideoDetailRoute() || !target || !target.closest) return null;
+
+    const title = target.closest("[class*='title']");
+    if (!title) return null;
+    const cell = target.closest("td,[role='cell']");
+    const row = target.closest("tr,[role='row']");
+    if (!cell || !row || !isCompetitorVideoInfoCell(cell)) return null;
+
+    const images = cell.querySelectorAll ? Array.from(cell.querySelectorAll("img")) : [];
+    const cover = images[0];
+    const coverUrl = cover && (cover.currentSrc || cover.src || "");
+    const snapshot = core.createSnapshotFromElement(target);
+    const result = core.explainCompetitorVideoMatchForSnapshot(
+      coverUrl,
+      snapshot,
+      activeCompetitorVideoRecords()
+    );
+    return {
+      claimed: true,
+      reason: (result && result.reason) || "competitor_video_unresolved",
+      record: result && result.record || null,
+      snapshot
+    };
+  }
+
   function findCopyIdElement(container) {
     if (!container || !container.querySelectorAll) return null;
 
@@ -1676,7 +1870,27 @@
     document.addEventListener(
       "click",
       event => {
+        refreshHooksBeforeInteraction();
+
         if (isPlainLeftClick(event)) {
+          const competitorVideoMatch = findCompetitorVideoClick(event.target);
+          if (competitorVideoMatch && competitorVideoMatch.claimed) {
+            diagnostics.lastClickSnapshot = competitorVideoMatch.snapshot;
+            diagnostics.lastCompetitorVideoMatch = {
+              reason: competitorVideoMatch.reason,
+              record: competitorVideoMatch.record
+                ? summariseCompetitorVideoRecord(competitorVideoMatch.record)
+                : null
+            };
+            if (competitorVideoMatch.record) {
+              event.preventDefault();
+              event.stopPropagation();
+              event.stopImmediatePropagation();
+              openTarget(competitorVideoMatch.record);
+            }
+            return;
+          }
+
           const baiyingGraphicMatch = findBaiyingGraphicClick(event.target);
           if (baiyingGraphicMatch && baiyingGraphicMatch.claimed) {
             diagnostics.lastClickSnapshot = baiyingGraphicMatch.snapshot;
@@ -1768,9 +1982,22 @@
     );
   }
 
+  function refreshHooksBeforeInteraction() {
+    installHookGuards();
+    installHooks();
+    installHookGuards();
+  }
+
+  function installInteractionHookRefresh() {
+    ["pointerdown", "mousedown", "touchstart", "keydown"].forEach(eventName => {
+      document.addEventListener(eventName, refreshHooksBeforeInteraction, true);
+    });
+  }
+
   installHookGuards();
   installHooks();
   installTalentHoverHandler();
+  installInteractionHookRefresh();
   installClickHandler();
   refreshNetworkResources();
 

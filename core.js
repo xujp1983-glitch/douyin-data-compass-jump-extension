@@ -88,6 +88,27 @@
     "contentinfo",
     "contentbaseinfo"
   ]);
+  const COMPETITOR_VIDEO_ID_KEYS = ["videoid", "awemeid", "itemid", "contentid"];
+  const COMPETITOR_VIDEO_TITLE_KEYS = [
+    "videotitle",
+    "itemtitle",
+    "awemetitle",
+    "contenttitle",
+    "title",
+    "desc",
+    "description"
+  ];
+  const COMPETITOR_VIDEO_AUTHOR_KEYS = ["authorname", "nickname", "authornickname"];
+  const COMPETITOR_VIDEO_PUBLISH_KEYS = ["publishtime", "publishts", "publishdate", "createtime", "createat"];
+  const COMPETITOR_VIDEO_SCOPE_KEYS = new Set([
+    "videoinfo",
+    "videobaseinfo",
+    "iteminfo",
+    "itembaseinfo",
+    "awemeinfo",
+    "contentinfo",
+    "contentbaseinfo"
+  ]);
   const LONG_ID_RE = /\b\d{12,24}\b/g;
   const IGNORED_CLICK_SELECTOR = [
     "button",
@@ -836,6 +857,89 @@
     }).filter(row => row.videos.length > 0);
   }
 
+  function isCompetitorVideoListUrl(sourceUrl) {
+    try {
+      const parsed = new URL(String(sourceUrl || ""), "https://compass.jinritemai.com/");
+      return parsed.hostname === "compass.jinritemai.com"
+        && parsed.pathname.replace(/\/+$/, "")
+          === "/compass_api/shop/product/compete_product_detail/flow_source/flow_more";
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function collectCompetitorVideoScopes(value, output, depth) {
+    if (!isObject(value) || Array.isArray(value) || depth > 3 || output.includes(value)) return;
+    output.push(value);
+    Object.keys(value).forEach(key => {
+      if (!COMPETITOR_VIDEO_SCOPE_KEYS.has(normaliseKey(key))) return;
+      collectCompetitorVideoScopes(value[key], output, depth + 1);
+    });
+  }
+
+  function makeCompetitorVideoRecord(sourceUrl, value) {
+    if (!isObject(value) || Array.isArray(value)) return null;
+
+    const scopes = [];
+    collectCompetitorVideoScopes(value, scopes, 0);
+    const id = firstDirectStringForKeys(scopes, COMPETITOR_VIDEO_ID_KEYS);
+    if (!/^\d{12,24}$/.test(id)) return null;
+
+    const title = firstDirectStringForKeys(scopes, COMPETITOR_VIDEO_TITLE_KEYS);
+    const imageKeys = collectTalentVideoImageKeys(scopes);
+    if (!title || imageKeys.length === 0) return null;
+
+    return {
+      kind: "video",
+      id,
+      ids: [id],
+      title,
+      authorName: firstDirectStringForKeys(scopes, COMPETITOR_VIDEO_AUTHOR_KEYS),
+      publishTime: firstDirectStringForKeys(scopes, COMPETITOR_VIDEO_PUBLISH_KEYS),
+      targetUrl: douyinVideoUrlFromId(id),
+      candidateUrls: [],
+      targetDecision: { reason: "competitor_video_id" },
+      imageKeys,
+      products: [],
+      sourceUrl: String(sourceUrl || "")
+    };
+  }
+
+  function competitorRecordScore(record) {
+    return recordCompletenessScore(record)
+      + (record.authorName ? 5 : 0)
+      + (record.publishTime ? 5 : 0);
+  }
+
+  function collectCompetitorVideoRecords(sourceUrl, value, output, depth) {
+    if (!isObject(value) || depth > 8 || output.length > 500) return;
+    if (Array.isArray(value)) {
+      value.forEach(child => collectCompetitorVideoRecords(sourceUrl, child, output, depth + 1));
+      return;
+    }
+
+    const record = makeCompetitorVideoRecord(sourceUrl, value);
+    if (record) output.push(record);
+    Object.keys(value).forEach(key => {
+      if (isObject(value[key])) collectCompetitorVideoRecords(sourceUrl, value[key], output, depth + 1);
+    });
+  }
+
+  function extractCompetitorVideoRecordsFromResponse(sourceUrl, payload) {
+    if (!isCompetitorVideoListUrl(sourceUrl)) return [];
+
+    const candidates = [];
+    collectCompetitorVideoRecords(sourceUrl, payload, candidates, 0);
+    const byTarget = new Map();
+    candidates.forEach(record => {
+      const current = byTarget.get(record.targetUrl);
+      if (!current || competitorRecordScore(record) > competitorRecordScore(current)) {
+        byTarget.set(record.targetUrl, record);
+      }
+    });
+    return Array.from(byTarget.values()).map((record, index) => Object.assign({ index }, record));
+  }
+
   function directUrlFromSnapshot(snapshot) {
     const hrefs = Array.isArray(snapshot && snapshot.hrefs) ? snapshot.hrefs : [];
 
@@ -1002,6 +1106,54 @@
     };
   }
 
+  function explainCompetitorVideoMatchForSnapshot(coverUrl, snapshot, records) {
+    const coverIdentity = mediaIdentity(coverUrl);
+    const candidates = (Array.isArray(records) ? records : []).filter(record => {
+      const id = String((record && record.id) || "");
+      return record
+        && record.kind === "video"
+        && /^\d{12,24}$/.test(id)
+        && record.targetUrl === douyinVideoUrlFromId(id);
+    });
+    if (!coverIdentity) return { reason: "competitor_video_cover_missing", record: null };
+
+    let narrowed = candidates.filter(record => (
+      (record.imageKeys || []).map(mediaIdentity).includes(coverIdentity)
+    ));
+    if (narrowed.length === 0) {
+      return { reason: "competitor_video_cover_unresolved", record: null };
+    }
+
+    const snapshotText = String((snapshot && snapshot.text) || "");
+    const titleMatches = narrowed.filter(record => titleMatchesSnapshot(record.title, snapshotText));
+    if (titleMatches.length === 0) {
+      return { reason: "competitor_video_title_conflict", record: null };
+    }
+    narrowed = titleMatches;
+
+    if (narrowed.length > 1) {
+      const textIdentity = normalizeMatchText(snapshotText);
+      const authorMatches = narrowed.filter(record => {
+        const author = normalizeMatchText(record.authorName);
+        return author && textIdentity.includes(author);
+      });
+      if (authorMatches.length > 0) narrowed = authorMatches;
+    }
+
+    if (narrowed.length > 1) {
+      const publishMatches = narrowed.filter(record => {
+        const publishTime = String(record.publishTime || "").trim();
+        return publishTime && snapshotText.includes(publishTime);
+      });
+      if (publishMatches.length > 0) narrowed = publishMatches;
+    }
+
+    const record = uniqueRecord(narrowed);
+    return record
+      ? { reason: "competitor_video_cover", record }
+      : { reason: "competitor_video_ambiguous", record: null };
+  }
+
   function uniqueProduct(products) {
     const byTarget = new Map();
     products.forEach(product => {
@@ -1158,9 +1310,11 @@
     extractRecordsFromResponse,
     extractBaiyingGraphicRecordsFromResponse,
     extractTalentVideoRowsFromResponse,
+    extractCompetitorVideoRecordsFromResponse,
     findBestRecordForSnapshot,
     explainMatchForSnapshot,
     explainBaiyingGraphicMatchForSnapshot,
+    explainCompetitorVideoMatchForSnapshot,
     explainProductMatchForSnapshot,
     createSnapshotFromElement,
     isDouyinContentUrl,

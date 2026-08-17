@@ -406,6 +406,62 @@ function makeTalentGrid(coverUrls) {
   return { list, items };
 }
 
+function competitorVideoItem(options = {}) {
+  return {
+    item_id: options.id || "7672436816733162758",
+    item_title: options.title || "竞品详情视频",
+    item_cover: options.cover || "https://p6-compass-sign.byteimg.com/tos-cn-v-c9e10a/competitor-one~tplv-origin.image?x-expires=1",
+    author_name: options.authorName || "测试达人",
+    publish_time: options.publishTime || "08/06 15:14",
+    product_id: options.productId || "3834848173516521959"
+  };
+}
+
+function makeCompetitorVideoTableRow(options = {}) {
+  const title = options.title || "竞品详情视频";
+  const coverUrl = options.coverUrl || "https://p9-compass-sign.byteimg.com/tos-cn-v-c9e10a/competitor-one~tplv-r3822kbksp-image.image?from=dom";
+  const authorName = options.authorName || "测试达人";
+  const publishTime = options.publishTime || "08/06 15:14";
+  const headers = [makeElement(options.header || "短视频信息"), makeElement("用户支付金额")];
+  const table = {
+    querySelectorAll(selector) {
+      return selector === "thead th" ? headers : [];
+    }
+  };
+  const row = makeElement(title + "\n" + authorName + "\n发布时间\n" + publishTime);
+  const cell = makeElement("");
+  cell.cellIndex = 0;
+  cell.closest = selector => {
+    if (selector.includes("table")) return table;
+    if (selector.includes("tr") || selector.includes("[role='row']")) return row;
+    return null;
+  };
+  const coverImage = makeElement("", { tagName: "IMG", currentSrc: coverUrl, src: coverUrl });
+  const avatar = makeElement("", {
+    tagName: "IMG",
+    currentSrc: "https://p11.douyinpic.com/aweme/avatar.webp",
+    src: "https://p11.douyinpic.com/aweme/avatar.webp"
+  });
+  const titleTarget = makeElement(title);
+  titleTarget.className = "biz-typography-title-jPAtlF";
+  titleTarget.closest = selector => {
+    if (selector.includes("[class*='title']")) return titleTarget;
+    if (selector.includes("td") || selector.includes("[role='cell']")) return cell;
+    if (selector.includes("tr") || selector.includes("[role='row']")) return row;
+    return null;
+  };
+  cell.querySelectorAll = selector => selector === "img" ? [coverImage, avatar] : [];
+  row.querySelectorAll = selector => {
+    if (selector === "img") return [coverImage, avatar];
+    if (selector === "a[href]" || selector === "*") return [];
+    if (selector === "td" || selector.includes("[role='cell']")) return [cell];
+    return [];
+  };
+  row.closest = selector => selector.includes("table") ? table : (selector.includes("tr") ? row : null);
+
+  return { row, cell, coverImage, avatar, titleTarget };
+}
+
 function makeRow(copyElement, image) {
   const row = makeElement("图文榜单 当前行", {});
   row.querySelectorAll = selector => {
@@ -448,9 +504,25 @@ function createHarness(options = {}) {
     }
   }
   class XMLHttpRequestMock {
-    addEventListener() {}
+    constructor() {
+      this.listeners = {};
+      this.status = 200;
+      this.responseType = "";
+      this.responseText = "";
+      this.response = "";
+      this.headers = {};
+    }
+    addEventListener(name, listener) {
+      (this.listeners[name] || (this.listeners[name] = [])).push(listener);
+    }
     open() {}
     send() {}
+    getResponseHeader(name) {
+      return this.headers[String(name || "").toLowerCase()] || "";
+    }
+    emit(name) {
+      (this.listeners[name] || []).forEach(listener => listener.call(this));
+    }
   }
 
   const pageHref = options.href || "https://compass.jinritemai.com/shop/chance/rank";
@@ -483,6 +555,8 @@ function createHarness(options = {}) {
     },
     console: { log() {}, warn() {}, error() {} }
   };
+  window.Response = ResponseMock;
+  window.XMLHttpRequest = XMLHttpRequestMock;
   const context = {
     window,
     document,
@@ -516,6 +590,20 @@ function createHarness(options = {}) {
 
   return {
     context,
+    dispatch(name, target, eventOptions = {}) {
+      const event = Object.assign({
+        target,
+        button: 0,
+        defaultPrevented: false,
+        propagationStopped: false,
+        immediatePropagationStopped: false,
+        preventDefault() { this.defaultPrevented = true; },
+        stopPropagation() { this.propagationStopped = true; },
+        stopImmediatePropagation() { this.immediatePropagationStopped = true; }
+      }, eventOptions);
+      if (listeners[name]) listeners[name](event);
+      return event;
+    },
     click(target, eventOptions = {}) {
       const event = Object.assign({
         target,
@@ -559,6 +647,15 @@ async function loadTalentRank(harness, authors, query = "page_no=1&operate_type=
     "/compass_api/shop/mall/market/author_rank?" + query
   );
   harness.requests[harness.requests.length - 1].resolve(response({ data: { list: authors } }));
+  await request;
+  await flush();
+}
+
+async function loadCompetitorVideos(harness, items, query = "product_id=3834848173516521959&page_no=1") {
+  const request = harness.context.window.fetch(
+    "/compass_api/shop/product/compete_product_detail/flow_source/flow_more?" + query
+  );
+  harness.requests[harness.requests.length - 1].resolve(response({ data: { list: items } }));
   await request;
   await flush();
 }
@@ -1686,6 +1783,343 @@ tests.push((async () => {
   await flush();
 
   assert.equal(harness.pendingWindows.length, 0, "a product-like wrapper in the work-info column must be ignored");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-product/detail?product_id=3834848173516521959"
+  });
+  const repeatedTitle = "防晒啊出游军训都要涂#植物妈妈";
+  const first = competitorVideoItem({
+    id: "7672436816733162758",
+    title: repeatedTitle,
+    cover: "https://p6-compass-sign.byteimg.com/tos-cn-v-c9e10a/work-one~tplv-origin.image?x-expires=1"
+  });
+  const second = competitorVideoItem({
+    id: "7673428318649126185",
+    title: repeatedTitle,
+    cover: "https://p3-compass-sign.byteimg.com/tos-cn-v-c9e10a/work-two~tplv-origin.image?x-expires=2",
+    publishTime: "08/07 01:19"
+  });
+  const row = makeCompetitorVideoTableRow({
+    title: repeatedTitle,
+    coverUrl: "https://p9-compass-sign.byteimg.com/tos-cn-v-c9e10a/work-two~tplv-r3822kbksp-image.image?from=dom",
+    publishTime: "08/07 01:19"
+  });
+  await loadCompetitorVideos(harness, [first, second]);
+
+  const event = harness.click(row.titleTarget);
+  const state = harness.context.window.__doudianJumpAssistant.getState();
+
+  assert.equal(
+    harness.pendingWindows.length,
+    1,
+    "a competitor-detail video title must open the video proven by its row cover: " + JSON.stringify(state)
+  );
+  assert.equal(harness.pendingWindows[0].url, "https://www.douyin.com/video/7673428318649126185");
+  assert.equal(event.defaultPrevented, true);
+  assert.equal(state.competitorVideoCount, 2);
+  assert.equal(state.parsedRecordCount, 0, "competitor videos must stay out of the generic ranking cache");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-product/detail?product_id=3834848173516521959"
+  });
+  const item = competitorVideoItem({
+    id: "7672436816733162758",
+    title: "仅从 Response 读取的视频"
+  });
+  const url = "/compass_api/shop/product/compete_product_detail/flow_source/flow_more?product_id=3834848173516521959&page_no=1";
+  const externalResponse = new harness.context.Response(url, { data: { list: [item] } });
+
+  await externalResponse.json();
+  await flush();
+
+  const row = makeCompetitorVideoTableRow({ title: item.item_title });
+  harness.click(row.titleTarget);
+  const state = harness.context.window.__doudianJumpAssistant.getState();
+
+  assert.equal(state.competitorVideoCount, 1, "response-only reads must populate the competitor-video cache");
+  assert.equal(harness.pendingWindows[0].url, "https://www.douyin.com/video/7672436816733162758");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-product/detail?product_id=3834848173516521959"
+  });
+  const xhr = new harness.context.window.XMLHttpRequest();
+  xhr.open(
+    "GET",
+    "/compass_api/shop/product/compete_product_detail/flow_source/flow_more?product_id=3834848173516521959"
+  );
+  xhr.responseText = JSON.stringify({ data: { list: [competitorVideoItem()] } });
+  xhr.response = xhr.responseText;
+  xhr.headers = {
+    "content-type": "application/json",
+    "content-length": "2000000"
+  };
+  xhr.send();
+  xhr.emit("loadend");
+
+  assert.equal(
+    harness.context.window.__doudianJumpAssistant.getState().competitorVideoCount,
+    1,
+    "a readable small XHR body must use its actual size instead of a stale encoded content-length"
+  );
+})());
+
+tests.push((async () => {
+  const harness = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-product/detail?product_id=3834848173516521959"
+  });
+  const xhr = new harness.context.window.XMLHttpRequest();
+  xhr.open(
+    "GET",
+    "/compass_api/shop/product/compete_product_detail/flow_source/flow_more?product_id=3834848173516521959"
+  );
+  const responseText = JSON.stringify({ data: { list: [competitorVideoItem()] } });
+  let responseTextReads = 0;
+  Object.defineProperty(xhr, "responseText", {
+    configurable: true,
+    get() {
+      responseTextReads += 1;
+      return responseTextReads === 1 ? responseText : "";
+    }
+  });
+  xhr.response = "";
+  xhr.headers = { "content-type": "application/json" };
+  xhr.send();
+  xhr.emit("loadend");
+
+  assert.equal(responseTextReads, 1, "the security SDK response getter must be read only once");
+  assert.equal(
+    harness.context.window.__doudianJumpAssistant.getState().competitorVideoCount,
+    1,
+    "the single responseText snapshot must be reused for parsing"
+  );
+})());
+
+tests.push((async () => {
+  const harness = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-product/detail?product_id=3834848173516521959"
+  });
+  const Xhr = harness.context.window.XMLHttpRequest;
+  for (let index = 0; index < 4; index += 1) {
+    const previousOpen = Xhr.prototype.open;
+    const previousSend = Xhr.prototype.send;
+    Xhr.prototype.open = function () { return previousOpen.apply(this, arguments); };
+    Xhr.prototype.send = function () { return previousSend.apply(this, arguments); };
+  }
+
+  const xhr = new Xhr();
+  xhr.open(
+    "GET",
+    "/compass_api/shop/product/compete_product_detail/flow_source/flow_more?product_id=3834848173516521959"
+  );
+  xhr.responseText = JSON.stringify({ data: { list: [competitorVideoItem()] } });
+  xhr.response = xhr.responseText;
+  xhr.headers = { "content-type": "application/json" };
+  xhr.send();
+
+  assert.equal(
+    (xhr.listeners.loadend || []).length,
+    1,
+    "one XHR instance must register only one parser across nested security wrappers"
+  );
+  xhr.emit("loadend");
+  assert.equal(harness.context.window.__doudianJumpAssistant.getState().competitorVideoCount, 1);
+})());
+
+tests.push((async () => {
+  const harness = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-product/detail?product_id=3834848173516521959"
+  });
+  class SecurityWrappedXhr {
+    addEventListener() {}
+    open() {}
+    send() {}
+  }
+  class SecurityWrappedResponse {
+    clone() { return this; }
+    json() { return Promise.resolve({}); }
+    text() { return Promise.resolve(""); }
+  }
+
+  harness.context.window.XMLHttpRequest = SecurityWrappedXhr;
+  harness.context.window.Response = SecurityWrappedResponse;
+
+  assert.equal(
+    SecurityWrappedXhr.prototype.open.__doudianJumpHook,
+    "xhr-open",
+    "replacing the XMLHttpRequest constructor must immediately reinstall the request hook"
+  );
+  assert.equal(
+    SecurityWrappedResponse.prototype.json.__doudianJumpHook,
+    "response-json",
+    "replacing the Response constructor must immediately reinstall the body hook"
+  );
+})());
+
+tests.push((async () => {
+  const harness = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-product/detail?product_id=3834848173516521959"
+  });
+  class DefinePropertyWrappedXhr {
+    addEventListener() {}
+    open() {}
+    send() {}
+  }
+  class DefinePropertyWrappedResponse {
+    clone() { return this; }
+    json() { return Promise.resolve({}); }
+    text() { return Promise.resolve(""); }
+  }
+  Object.defineProperty(harness.context.window, "XMLHttpRequest", {
+    configurable: true,
+    writable: true,
+    value: DefinePropertyWrappedXhr
+  });
+  Object.defineProperty(harness.context.window, "Response", {
+    configurable: true,
+    writable: true,
+    value: DefinePropertyWrappedResponse
+  });
+
+  harness.dispatch("pointerdown", makeElement("视频分析"));
+
+  assert.equal(
+    DefinePropertyWrappedXhr.prototype.open.__doudianJumpHook,
+    "xhr-open",
+    "a captured user interaction must restore hooks replaced through defineProperty"
+  );
+  assert.equal(
+    DefinePropertyWrappedResponse.prototype.json.__doudianJumpHook,
+    "response-json"
+  );
+
+  class SecondSecurityWrappedXhr {
+    addEventListener() {}
+    open() {}
+    send() {}
+  }
+  harness.context.window.XMLHttpRequest = SecondSecurityWrappedXhr;
+  assert.equal(
+    SecondSecurityWrappedXhr.prototype.open.__doudianJumpHook,
+    "xhr-open",
+    "the restored constructor guard must catch replacements after pointerdown"
+  );
+})());
+
+tests.push((async () => {
+  const harness = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-product/detail?product_id=3834848173516521959"
+  });
+  const oldRequest = harness.context.window.fetch(
+    "/compass_api/shop/product/compete_product_detail/flow_source/flow_more?product_id=3834848173516521959&page_no=1"
+  );
+  const newRequest = harness.context.window.fetch(
+    "/compass_api/shop/product/compete_product_detail/flow_source/flow_more?product_id=3834848173516521959&page_no=2"
+  );
+  const current = competitorVideoItem({
+    id: "7688888888888888888",
+    title: "当前页视频",
+    cover: "https://p6-compass-sign.byteimg.com/current-video.webp"
+  });
+  harness.requests[1].resolve(response({ data: { list: [current] } }));
+  await newRequest;
+  await flush();
+  harness.requests[0].resolve(response({ data: { list: [competitorVideoItem({
+    id: "7677777777777777777",
+    title: "旧页视频",
+    cover: "https://p6-compass-sign.byteimg.com/old-video.webp"
+  })] } }));
+  await oldRequest;
+  await flush();
+
+  const row = makeCompetitorVideoTableRow({
+    title: "当前页视频",
+    coverUrl: "https://p9-compass-sign.byteimg.com/current-video.webp?from=dom"
+  });
+  harness.click(row.titleTarget);
+  const state = harness.context.window.__doudianJumpAssistant.getState();
+
+  assert.match(state.activeCompetitorVideoContextKey, /page_no=2/, "an older response must not replace the current page");
+  assert.equal(harness.pendingWindows[0].url, "https://www.douyin.com/video/7688888888888888888");
+})());
+
+tests.push((async () => {
+  const href = "https://compass.jinritemai.com/shop/chance/rank-product/detail?product_id=3834848173516521959";
+  const harness = createHarness({ href });
+  const item = competitorVideoItem();
+  const row = makeCompetitorVideoTableRow();
+  await loadCompetitorVideos(harness, [item]);
+
+  harness.click(row.titleTarget, { ctrlKey: true });
+  assert.equal(harness.pendingWindows.length, 0, "modified clicks must retain the page's native behavior");
+
+  harness.context.window.location.href = "https://compass.jinritemai.com/shop/chance/rank-product";
+  harness.click(row.titleTarget);
+  assert.equal(harness.pendingWindows.length, 0, "the competitor video handler must stay disabled outside the detail route");
+
+  harness.context.window.location.href = href;
+  const wrongColumn = makeCompetitorVideoTableRow({ header: "商品信息" });
+  harness.click(wrongColumn.titleTarget);
+  assert.equal(harness.pendingWindows.length, 0, "a title outside the short-video column must not be claimed");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-product/detail?product_id=3834848173516521959"
+  });
+  const repeatedTitle = "同封面同标题视频";
+  const row = makeCompetitorVideoTableRow({
+    title: repeatedTitle,
+    coverUrl: "https://p9-compass-sign.byteimg.com/shared-competitor.webp"
+  });
+  await loadCompetitorVideos(harness, [
+    competitorVideoItem({
+      id: "7671111111111111111",
+      title: repeatedTitle,
+      cover: "https://p6-compass-sign.byteimg.com/shared-competitor.webp"
+    }),
+    competitorVideoItem({
+      id: "7672222222222222222",
+      title: repeatedTitle,
+      cover: "https://p3-compass-sign.byteimg.com/shared-competitor.webp"
+    })
+  ]);
+
+  const event = harness.click(row.titleTarget);
+  const state = harness.context.window.__doudianJumpAssistant.getState();
+  assert.equal(harness.pendingWindows.length, 0, "ambiguous row evidence must never open either video");
+  assert.equal(event.defaultPrevented, false, "failed matching must preserve the page's own click behavior");
+  assert.equal(state.lastCompetitorVideoMatch.reason, "competitor_video_ambiguous");
+})());
+
+tests.push((async () => {
+  const harness = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-product/detail?product_id=3834848173516521959"
+  });
+  const url = "/compass_api/shop/product/compete_product_detail/flow_source/flow_more?product_id=3834848173516521959&page_no=1";
+  const exact = competitorVideoItem({ id: "7672436816733162758" });
+  const rounded = JSON.parse(JSON.stringify(exact));
+  rounded.item_id = Number(exact.item_id);
+  const rawText = JSON.stringify({ data: { list: [exact] } })
+    .replace(/"item_id":"(\d{12,24})"/g, '"item_id":$1');
+  const request = harness.context.window.fetch(url);
+  harness.requests[0].resolve(new harness.context.Response(
+    url,
+    { data: { list: [rounded] } },
+    rawText
+  ));
+  const responseValue = await request;
+  await responseValue.json();
+  await flush();
+
+  const state = harness.context.window.__doudianJumpAssistant.getState();
+  assert.equal(state.competitorVideoCount, 1, "a rounded parsed duplicate must not erase the lossless video record");
+  assert.equal(state.competitorVideoRecords[0].id, "7672436816733162758");
 })());
 
 Promise.all(tests).then(() => {

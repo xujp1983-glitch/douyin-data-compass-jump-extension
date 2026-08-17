@@ -1039,4 +1039,89 @@ const productGraphicPayload = {
   assert.equal(conflict.record, null, "conflicting row evidence must fail closed even when the cover is unique");
 }
 
+{
+  const sourceUrl = "/compass_api/shop/product/compete_product_detail/flow_source/flow_more?product_id=3834848173516521959";
+  const repeatedTitle = "防晒啊出游军训都要涂#植物妈妈";
+  const payload = {
+    data: {
+      list: [{
+        item_id: "7672436816733162758",
+        item_title: repeatedTitle,
+        item_cover: "https://p6-compass-sign.byteimg.com/tos-cn-v-c9e10a/work-one~tplv-origin.image?x-expires=1",
+        author_name: "琪琪优选-碧岗",
+        publish_time: "08/06 15:14",
+        product_id: "3834848173516521959"
+      }, {
+        item_id: "7673428318649126185",
+        item_title: repeatedTitle,
+        item_cover: "https://p3-compass-sign.byteimg.com/tos-cn-v-c9e10a/work-two~tplv-origin.image?x-expires=2",
+        author_name: "琪琪优选-碧岗",
+        publish_time: "08/07 01:19",
+        product_id: "3834848173516521959"
+      }]
+    }
+  };
+
+  const records = core.extractCompetitorVideoRecordsFromResponse(sourceUrl, payload);
+  assert.equal(records.length, 2, "the exact competitor-video endpoint must yield one record per video row");
+  assert.equal(records[0].id, "7672436816733162758");
+  assert.equal(records[1].id, "7673428318649126185");
+  assert.equal(records[0].ids.includes("3834848173516521959"), false, "the parent product ID must not become a video ID");
+
+  const match = core.explainCompetitorVideoMatchForSnapshot(
+    "https://p9-compass-sign.byteimg.com/tos-cn-v-c9e10a/work-two~tplv-r3822kbksp-image.image?from=dom",
+    { imageUrls: [], text: repeatedTitle + " 琪琪优选-碧岗 发布时间 08/07 01:19" },
+    records
+  );
+  assert.equal(match.reason, "competitor_video_cover");
+  assert.equal(match.record.id, "7673428318649126185", "a duplicate title must resolve by the clicked row's transformed cover");
+
+  const contentFieldRecords = core.extractCompetitorVideoRecordsFromResponse(sourceUrl, {
+    data: {
+      list: [{
+        content_info: {
+          content_id: "7675555555555555555",
+          content_title: "真实接口内容字段视频",
+          item_cover: "https://p6-compass-sign.byteimg.com/content-field-video.webp"
+        },
+        product_id: "3834848173516521959"
+      }]
+    }
+  });
+  assert.equal(contentFieldRecords.length, 1, "content_id/content_title must be accepted on the exact video endpoint");
+  assert.equal(contentFieldRecords[0].targetUrl, "https://www.douyin.com/video/7675555555555555555");
+
+  assert.deepEqual(
+    core.extractCompetitorVideoRecordsFromResponse("/compass_api/shop/product/compete_product_detail/core_index", payload),
+    [],
+    "other competitor-detail responses must not enter the video cache"
+  );
+
+  const sharedCoverRecords = core.extractCompetitorVideoRecordsFromResponse(sourceUrl, {
+    data: {
+      list: [{
+        item_id: "7672436816733162758",
+        item_title: repeatedTitle,
+        item_cover: "https://p6-compass-sign.byteimg.com/shared-work.webp"
+      }, {
+        item_id: "7673428318649126185",
+        item_title: repeatedTitle,
+        item_cover: "https://p9-compass-sign.byteimg.com/shared-work.webp"
+      }, {
+        item_id: 7679999999999999999,
+        item_title: "已经丢失精度的视频 ID",
+        item_cover: "https://p6-compass-sign.byteimg.com/rounded.webp"
+      }]
+    }
+  });
+  assert.equal(sharedCoverRecords.length, 2, "numeric long IDs must be rejected instead of rounded");
+  const ambiguous = core.explainCompetitorVideoMatchForSnapshot(
+    "https://p3-compass-sign.byteimg.com/shared-work.webp?from=dom",
+    { imageUrls: [], text: repeatedTitle },
+    sharedCoverRecords
+  );
+  assert.equal(ambiguous.reason, "competitor_video_ambiguous");
+  assert.equal(ambiguous.record, null, "the matcher must fail closed when cover and title identify multiple videos");
+}
+
 console.log("core tests passed");
