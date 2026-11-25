@@ -47,7 +47,7 @@ const context = {
   chrome: {
     runtime: {
       getManifest() {
-        return { version: "0.0.16" };
+        return { version: "0.0.17" };
       },
       getURL(file) {
         return "chrome-extension://test/" + file;
@@ -61,8 +61,8 @@ const context = {
 vm.runInNewContext(source, context, { filename: "loader.js" });
 
 assert.deepEqual(appended, [
-  "chrome-extension://test/core.js?v=0.0.16",
-  "chrome-extension://test/xhr.js?v=0.0.16"
+  "chrome-extension://test/core.js?v=0.0.17",
+  "chrome-extension://test/xhr.js?v=0.0.17"
 ]);
 assert.equal(context.window.__doudianJumpLoaderInstalled, true);
 assert.equal(listeners.keydown, undefined, "page input must never trigger extension lifecycle actions");

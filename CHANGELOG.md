@@ -2,6 +2,12 @@
 
 本文件记录公开版本的主要用户可见变化。
 
+## [0.0.17] - 2026-11-26
+
+- 适配抖音电商罗盘 `video_ref` 新数据结构，支持按需调用 `entity_by_ref` 解析视频 ID 并进行内存缓存，恢复竞品详情“视频分析”与内容榜单“视频销量榜”跳转。
+- 优化“商品榜单 → 短视频榜”与“内容榜单 → 视频销量榜”交互顺序：点击视频缩略图优先在右下角悬浮窗播放，再点击悬浮窗标题栏即可精准跳转抖音原视频且不额外消耗预览次数。
+- 修复商品榜单纯商品 ID 被误判为抖音链接导致错误跳转的问题，以及同达人/同商品共享头像和商品图造成的封面匹配歧义。
+
 ## [0.0.16] - 2026-08-17
 
 - 支持商品竞品详情“视频分析”列表中的视频标题跳转。
@@ -28,6 +34,7 @@
 
 - 首个归档发布版本。
 
+[0.0.17]: https://github.com/xujp1983-glitch/douyin-data-compass-jump-extension/releases/tag/v0.0.17
 [0.0.16]: https://github.com/xujp1983-glitch/douyin-data-compass-jump-extension/releases/tag/v0.0.16
 [0.0.15]: https://github.com/xujp1983-glitch/douyin-data-compass-jump-extension/releases/tag/v0.0.15
 [0.0.14]: https://github.com/xujp1983-glitch/douyin-data-compass-jump-extension/releases/tag/v0.0.14

@@ -2122,6 +2122,202 @@ tests.push((async () => {
   assert.equal(state.competitorVideoRecords[0].id, "7672436816733162758");
 })());
 
+tests.push((async () => {
+  // Competitor video with video_ref resolves on demand via entity_by_ref and caches for repeat clicks
+  const harness = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-product/detail?product_id=3853389940381581404"
+  });
+  const ref = "k1.9zxsECFtUAbw_BNk-EihYdIZHwwmFhGCvuMfg-qXERymJfkjVg";
+  const listReq = harness.context.window.fetch(
+    "/compass_api/shop/product/compete_product_detail/flow_source/flow_more?product_id=3853389940381581404"
+  );
+  harness.requests[0].resolve(response({
+    data: [{
+      base_info: {
+        video_base_info: {
+          author_info: { author_nick_name: "测试达人" },
+          video_id: "",
+          video_image: "https://p9-compass-sign.byteimg.com/tos-cn-p-0015/ref-cover~tplv-origin.image",
+          video_ref: ref,
+          video_title: "竞品 ref 视频标题"
+        }
+      }
+    }]
+  }));
+  await listReq;
+  await flush();
+
+  const row = makeCompetitorVideoTableRow({
+    title: "竞品 ref 视频标题",
+    coverUrl: "https://p3-compass-sign.byteimg.com/tos-cn-p-0015/ref-cover~tplv-r3822kbksp-image.image"
+  });
+  const event1 = harness.click(row.titleTarget);
+  assert.equal(event1.defaultPrevented, true);
+  assert.equal(harness.pendingWindows.length, 1);
+  assert.equal(harness.pendingWindows[0].url, "about:blank");
+  assert.equal(harness.requests.length, 2, "clicking an unresolved video_ref must call entity_by_ref once");
+  assert.match(harness.requests[1].url, /entity_by_ref/);
+
+  harness.requests[1].resolve(response({
+    st: 0,
+    remaining_cnt: 198,
+    entity: { cell_type: 52, video: { video_id: "7694647916601806118", play_url: "https://example.com/v.mp4" } }
+  }));
+  await flush();
+  await flush();
+
+  assert.equal(
+    harness.pendingWindows[0].location.href,
+    "https://www.douyin.com/video/7694647916601806118",
+    "resolved video_id must navigate the synchronously opened tab"
+  );
+
+  // Second click must reuse cached video_id with zero extra entity_by_ref calls
+  harness.click(row.titleTarget);
+  assert.equal(harness.requests.length, 2, "repeat click must hit resolvedVideoRefs cache without burning quota");
+  assert.equal(harness.pendingWindows.length, 2);
+  assert.equal(harness.pendingWindows[1].url, "https://www.douyin.com/video/7694647916601806118");
+})());
+
+tests.push((async () => {
+  // On rank-video (视频销量榜): clicking video cover passes through to native player,
+  // while clicking the title resolves video_ref (and closes blank tab cleanly on failure).
+  const harness = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-video"
+  });
+  const ref = "k1.FailedRefToken1234567890abcd";
+  const listReq = harness.context.window.fetch("/compass_api/shop/video/video_rank/bring_good_flow_hot_v2");
+  harness.requests[0].resolve(response({
+    data: {
+      list: [{
+        video: {
+          video_title: "失败解析视频标题",
+          video_cover: "https://p9-compass-sign.byteimg.com/tos-cn-v/fail-cover.webp",
+          video_ref: ref
+        }
+      }]
+    }
+  }));
+  await listReq;
+  await flush();
+
+  const img = makeElement("", {
+    tagName: "IMG",
+    currentSrc: "https://p3-compass-sign.byteimg.com/tos-cn-v/fail-cover.webp",
+    src: "https://p3-compass-sign.byteimg.com/tos-cn-v/fail-cover.webp",
+    isContent: true
+  });
+  const titleEl = makeElement("失败解析视频标题", { isContent: true });
+  const row = makeRow(null, img);
+  row.innerText = "失败解析视频标题";
+  img.closest = selector => selector.includes("tr") ? row : (selector.includes("img,video,picture") ? img : null);
+  titleEl.closest = selector => {
+    if (selector.includes("tr")) return row;
+    if (selector.includes("[class*='title']") || selector.includes("img,video,picture")) return titleEl;
+    return null;
+  };
+
+  // Step 1: clicking video cover on 视频销量榜 must pass through so native player plays first
+  const coverEvent = harness.click(img);
+  assert.equal(coverEvent.defaultPrevented, false, "clicking video cover on rank-video must pass through to native player");
+  assert.equal(harness.pendingWindows.length, 0);
+  assert.equal(harness.requests.length, 1);
+
+  // Step 2: clicking video title resolves video_ref; if resolution fails, blank tab closes cleanly
+  const titleEvent = harness.click(titleEl);
+  assert.equal(titleEvent.defaultPrevented, true);
+  assert.equal(harness.pendingWindows.length, 1);
+  assert.equal(harness.requests.length, 2);
+  harness.requests[1].resolve(response({ st: 0, entity: { video: { video_id: "" } } }));
+  await flush();
+  await flush();
+
+  assert.equal(harness.pendingWindows[0].closed, true, "blank tab must close when entity_by_ref yields no video_id");
+})());
+
+tests.push((async () => {
+  // On rank-product: clicking 带货短视频 thumbnail passes through to native player,
+  // passive entity_by_ref caches play_url -> video_id, and clicking floating player title jumps with 0 extra fetches!
+  const harness = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-product"
+  });
+
+  // 1. Clicking thumbnail in 带货短视频 must NOT be intercepted
+  const headers = [makeElement("排名"), makeElement("商品"), makeElement("带货短视频")];
+  const table = { querySelectorAll: s => s === "thead th" ? headers : [] };
+  const row = makeElement("1 蜜柚羽绒服");
+  const cell = makeElement("");
+  cell.cellIndex = 2;
+  cell.closest = s => s.includes("table") ? table : (s.includes("tr") ? row : null);
+  const thumb = makeElement("", { tagName: "IMG", isContent: true, currentSrc: "https://p9-compass-sign.byteimg.com/thumb.webp" });
+  thumb.closest = s => {
+    if (s.includes("td") || s.includes("[role='cell']")) return cell;
+    if (s.includes("tr")) return row;
+    if (s.includes("img,video,picture")) return thumb;
+    return null;
+  };
+  const thumbEvent = harness.click(thumb);
+  assert.equal(thumbEvent.defaultPrevented, false, "clicking 带货短视频 thumbnail must pass through for native player");
+  assert.equal(harness.pendingWindows.length, 0);
+
+  // 2. Native player calls entity_by_ref; our passive hook caches play_url -> video_id
+  const playUrl = "https://v11-cold.douyinvod.com/abc/def/video/tos/cn/tos-cn-ve-15/o8QsIgAP92I9/?a=1128&sig=1";
+  const xhr = new harness.context.window.XMLHttpRequest();
+  xhr.open("POST", "/compass_api/shop/common/market/entity_by_ref");
+  xhr.responseText = JSON.stringify({
+    st: 0,
+    remaining_cnt: 193,
+    entity: { cell_type: 52, video: { play_url: playUrl, video_id: "7707467444433500617" } }
+  });
+  xhr.response = xhr.responseText;
+  xhr.headers = { "content-type": "application/json" };
+  xhr.send(JSON.stringify({ ref: "k1.uG6_z0nXIkbT7N4tm9y2vOjBWdkspeT99", access_type: 1 }));
+  xhr.emit("loadend");
+
+  // 3. Clicking floating player title opens exact Douyin video with 0 extra fetch calls
+  const videoEl = makeElement("", {
+    tagName: "VIDEO",
+    currentSrc: "https://v26-chd.douyinvod.com/other/sig/video/tos/cn/tos-cn-ve-15/o8QsIgAP92I9/?a=1128&sig=2"
+  });
+  const container = makeElement("");
+  container.querySelector = s => s === "video" ? videoEl : null;
+  const titleEl = makeElement("小小家的王炸爆款排骨羽绒服");
+  titleEl.closest = s => {
+    if (s.includes("dorami-video-container")) return container;
+    if (s.includes("dorami-video-title") || s.includes("dorami-video-header")) return titleEl;
+    return null;
+  };
+  const closeBtn = makeElement("X", { tagName: "BUTTON" });
+  closeBtn.closest = s => {
+    if (s.includes("dorami-video-container")) return container;
+    if (s.includes("button")) return closeBtn;
+    return null;
+  };
+
+  const closeEvent = harness.click(closeBtn);
+  assert.equal(closeEvent.defaultPrevented, false, "clicking close button on floating player must not jump");
+  assert.equal(harness.pendingWindows.length, 0);
+
+  const titleEvent = harness.click(titleEl);
+  assert.equal(titleEvent.defaultPrevented, true, "clicking floating player title must jump");
+  assert.equal(harness.pendingWindows.length, 1);
+  assert.equal(harness.pendingWindows[0].url, "https://www.douyin.com/video/7707467444433500617");
+  assert.equal(harness.requests.length, 0, "jumping from floating player title must consume 0 extra entity_by_ref quota");
+
+  // 4. Graphic preview modal inside dorami-video-container without a <video> element must NOT jump to cached video
+  const graphicContainer = makeElement("");
+  graphicContainer.querySelector = () => null;
+  const graphicTitleEl = makeElement("图文预览标题");
+  graphicTitleEl.closest = s => {
+    if (s.includes("dorami-video-container")) return graphicContainer;
+    if (s.includes("dorami-video-title") || s.includes("dorami-video-header")) return graphicTitleEl;
+    return null;
+  };
+  const graphicEvent = harness.click(graphicTitleEl);
+  assert.equal(graphicEvent.defaultPrevented, false, "non-video dorami preview must not jump to a previous video");
+  assert.equal(harness.pendingWindows.length, 1);
+})());
+
 Promise.all(tests).then(() => {
   console.log("xhr tests passed");
 }).catch(error => {

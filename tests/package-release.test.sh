@@ -25,7 +25,7 @@ for entry in \
   unzip -Z1 "$ARCHIVE" | grep -Fx "$entry" >/dev/null
 done
 
-if unzip -Z1 "$ARCHIVE" | rg -q '(^|/)(\.git|tests|docs)(/|$)'; then
+if unzip -Z1 "$ARCHIVE" | grep -Eq '(^|/)(\.git|tests|docs)(/|$)'; then
   echo "release archive contains development-only files" >&2
   exit 1
 fi

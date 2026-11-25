@@ -1124,4 +1124,187 @@ const productGraphicPayload = {
   assert.equal(ambiguous.record, null, "the matcher must fail closed when cover and title identify multiple videos");
 }
 
+{
+  // Real Data Compass v2026-11 schema: flow_more clears video_id and uses video_ref
+  const sourceUrl = "/compass_api/shop/product/compete_product_detail/flow_source/flow_more?product_id=3853389940381581404";
+  const payload = {
+    data: [{
+      base_info: {
+        video_base_info: {
+          author_info: { author_nick_name: "小小101的私服穿搭" },
+          publish_time: 1794534606,
+          video_id: "",
+          video_image: "https://p9-compass-sign.byteimg.com/tos-cn-p-0015/owQA2FqlmB8c~tplv-r3822kbksp-image.image?x-expires=1",
+          video_ref: "k1.9zxsECFtUAbw_BNk-EihYdIZHwwmFhGCvuMfg-qXERymJfkjVg",
+          video_title: "小小家的王炸爆款排骨羽绒服"
+        }
+      }
+    }]
+  };
+  const records = core.extractCompetitorVideoRecordsFromResponse(sourceUrl, payload);
+  assert.equal(records.length, 1, "flow_more video_ref-only row must be extracted");
+  assert.equal(records[0].videoRef, "k1.9zxsECFtUAbw_BNk-EihYdIZHwwmFhGCvuMfg-qXERymJfkjVg");
+  assert.equal(records[0].authorName, "小小101的私服穿搭");
+  assert.equal(records[0].targetUrl, "");
+
+  const match = core.explainCompetitorVideoMatchForSnapshot(
+    "https://p3-compass-sign.byteimg.com/tos-cn-p-0015/owQA2FqlmB8c~tplv-origin.image?from=dom",
+    { imageUrls: [], text: "小小家的王炸爆款排骨羽绒服 小小101的私服穿搭" },
+    records
+  );
+  assert.equal(match.reason, "competitor_video_cover");
+  assert.equal(match.record.videoRef, "k1.9zxsECFtUAbw_BNk-EihYdIZHwwmFhGCvuMfg-qXERymJfkjVg");
+}
+
+{
+  // Real Data Compass v2026-11 schema: bring_good_flow_hot_v2 uses video_ref without video_id
+  const sourceUrl = "/compass_api/shop/video/video_rank/bring_good_flow_hot_v2";
+  const payload = {
+    data: {
+      module_data: {
+        video_bring_goods_rank: {
+          compass_general_table_value: {
+            data: [{
+              cell_info: {
+                product_list: {
+                  product_list: [{
+                    product_id: "3841217055974097302",
+                    product_image: "https://p9-aio.ecombdimg.com/obj/ecom-shop-material/prod-a.jpeg"
+                  }]
+                },
+                video: {
+                  video: {
+                    video_cover: "https://p3-compass-sign.byteimg.com/tos-cn-v-c9e10a/owaByNsriBB5~tplv-r3822kbksp-image.image?x-expires=1",
+                    video_ref: "k1.Pzl5NaL9mT8SnvjDEUEcALQ09PIK4MRp8AaHFkEmlLVFoSlurQ",
+                    video_title: "双控免布线遥控开关 床头加开关"
+                  }
+                }
+              }
+            }, {
+              cell_info: {
+                product_list: {
+                  product_list: [{
+                    product_id: "3841217055974097399",
+                    product_image: "https://p9-aio.ecombdimg.com/obj/ecom-shop-material/prod-b.jpeg"
+                  }]
+                },
+                video: {
+                  video: {
+                    video_cover: "https://p6-compass-sign.byteimg.com/tos-cn-v-c9e10a/secondRowCover~tplv-r3822kbksp-image.image?x-expires=1",
+                    video_ref: "k1.SecondRowRef1234567890abcdefghijk",
+                    video_title: "第二行公开视频标题测试"
+                  }
+                }
+              }
+            }]
+          }
+        }
+      }
+    }
+  };
+  const records = core.extractRecordsFromResponse(sourceUrl, payload);
+  assert.equal(records.length, 2, "multi-row video_ref container must emit one clean record per row");
+  assert.equal(records[0].kind, "video");
+  assert.equal(records[0].videoRef, "k1.Pzl5NaL9mT8SnvjDEUEcALQ09PIK4MRp8AaHFkEmlLVFoSlurQ");
+  assert.equal(records[0].products.length, 1, "row 0 must not absorb products from row 1 via container wrapper");
+  assert.equal(records[1].videoRef, "k1.SecondRowRef1234567890abcdefghijk");
+  assert.equal(records[1].products.length, 1);
+
+  const match = core.explainMatchForSnapshot(
+    {
+      hrefs: [],
+      imageUrls: ["https://p9-compass-sign.byteimg.com/tos-cn-v-c9e10a/secondRowCover~tplv-other.image?from=dom"],
+      text: "第二行公开视频标题测试"
+    },
+    records
+  );
+  assert.equal(match && match.reason, "image");
+  assert.equal(match && match.record && match.record.videoRef, "k1.SecondRowRef1234567890abcdefghijk");
+}
+
+{
+  // Same author avatar + same product image + same title must still match uniquely by video_cover
+  const sourceUrl = "/compass_api/shop/video/video_rank/bring_good_flow_hot_v2";
+  const sharedAvatar = "https://p11.douyinpic.com/aweme/100x100/aweme-avatar/mosaic-legacy_3796.jpeg";
+  const sharedProductImg = "https://p3-aio.ecombdimg.com/obj/ecom-shop-material/shared-prod.jpeg";
+  const sharedTitle = "双控免布线遥控开关 床头加开关";
+  const payload = {
+    data: {
+      list: [{
+        cell_info: {
+          product_list: { product_list: [{ product_id: "3846368411680637428", product_image: sharedProductImg }] },
+          video: {
+            video: {
+              author: { cover_url: sharedAvatar },
+              video_cover: "https://p3-compass-sign.byteimg.com/tos-cn-v/cover-row-a~tplv-origin.image",
+              video_ref: "k1.RowAVideoRef1234567890abcdefghij",
+              video_title: sharedTitle
+            }
+          }
+        }
+      }, {
+        cell_info: {
+          product_list: { product_list: [{ product_id: "3846368411680637428", product_image: sharedProductImg }] },
+          video: {
+            video: {
+              author: { cover_url: sharedAvatar },
+              video_cover: "https://p3-compass-sign.byteimg.com/tos-cn-v/cover-row-b~tplv-origin.image",
+              video_ref: "k1.RowBVideoRef1234567890abcdefghij",
+              video_title: sharedTitle
+            }
+          }
+        }
+      }]
+    }
+  };
+  const records = core.extractRecordsFromResponse(sourceUrl, payload);
+  assert.equal(records.length, 2);
+
+  const matchA = core.explainMatchForSnapshot(
+    {
+      hrefs: [],
+      imageUrls: [
+        "https://p6-compass-sign.byteimg.com/tos-cn-v/cover-row-a~tplv-r3822kbksp-image.image",
+        sharedAvatar,
+        sharedProductImg
+      ],
+      text: sharedTitle
+    },
+    records
+  );
+  assert.equal(matchA && matchA.reason, "image");
+  assert.equal(
+    matchA && matchA.record && matchA.record.videoRef,
+    "k1.RowAVideoRef1234567890abcdefghij",
+    "shared avatar and shared product image must not cause ambiguity when video covers differ"
+  );
+}
+
+{
+  // Product ranking rows must never fabricate bogus douyin.com/note/<product_id> URLs
+  const productPayload = {
+    data: {
+      data_result: [{
+        product_info: {
+          id: "3853389940381581404",
+          name: "【蜜柚】2026新款90白鸭绒排骨连帽羽绒服",
+          image_url: "https://p9-aio.ecombdimg.com/obj/ecom-shop-material/prod.jpeg",
+          price_bin: "¥199",
+          product_detail_h5_url: "https://haohuo.jinritemai.com/ecommerce/trade/detail/index.html?id=3853389940381581404"
+        }
+      }]
+    }
+  };
+  assert.deepEqual(
+    core.extractRecordsFromResponse("/compass_api/shop/product/product_rank/video_bring_good", productPayload),
+    [],
+    "product_rank product rows must not become bogus Douyin content records"
+  );
+  assert.deepEqual(
+    core.extractRecordsFromResponse("/compass_api/shop/product/product_rank/market_hot_sale", productPayload),
+    [],
+    "market_hot_sale product rows must not become bogus Douyin content records"
+  );
+}
+
 console.log("core tests passed");

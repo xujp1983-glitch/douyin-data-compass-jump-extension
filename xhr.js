@@ -33,6 +33,10 @@
     clickToken: 0,
     clipboardCapture: null,
     installingHooks: false,
+    resolvedVideoRefs: new Map(),
+    resolvedPlayUrls: new Map(),
+    lastEntityByRefVideo: null,
+    pendingVideoRefResolves: new Map(),
     maxContexts: 12
   };
   const MAX_RESPONSE_BYTES = 1500000;
@@ -42,7 +46,7 @@
   const xhrRequestMeta = new WeakMap();
 
   const diagnostics = {
-    version: "0.0.16",
+    version: "0.0.17",
     capturedRequests: [],
     parsedRecordCount: 0,
     records: [],
@@ -58,6 +62,7 @@
     lastCompetitorVideoMatch: null,
     lastClickSnapshot: null,
     lastMatch: null,
+    lastFloatingPlayerMatch: null,
     lastProductMatch: null,
     lastBoundProductProbe: null,
     lastOpenUrl: "",
@@ -93,6 +98,7 @@
         lastCompetitorVideoMatch: this.lastCompetitorVideoMatch,
         lastClickSnapshot: this.lastClickSnapshot,
         lastMatch: this.lastMatch,
+        lastFloatingPlayerMatch: this.lastFloatingPlayerMatch,
         lastProductMatch: this.lastProductMatch,
         lastBoundProductProbe: this.lastBoundProductProbe,
         lastOpenUrl: this.lastOpenUrl,
@@ -101,6 +107,8 @@
         recentPayloadStats: this.recentPayloadStats.slice(),
         networkResources: this.networkResources.slice(),
         recentBusinessRequests: this.recentBusinessRequests.slice(),
+        resolvedVideoRefCount: state.resolvedVideoRefs.size,
+        resolvedPlayUrlCount: state.resolvedPlayUrls.size,
         hookHealth: Object.assign({}, this.hookHealth)
       };
     }
@@ -187,12 +195,24 @@
       .slice(-90);
   }
 
+  function isEntityByRefUrl(url) {
+    try {
+      const parsed = new URL(String(url || ""), window.location.href);
+      return parsed.hostname === "compass.jinritemai.com"
+        && parsed.pathname.replace(/\/+$/, "") === "/compass_api/shop/common/market/entity_by_ref";
+    } catch (_err) {
+      return false;
+    }
+  }
+
   function isBusinessUrl(url) {
     const text = String(url || "");
     try {
       const parsed = new URL(text, window.location.href);
       if (parsed.hostname !== "compass.jinritemai.com") return false;
-      if (parsed.pathname.replace(/\/+$/, "") === "/compass_api/graphic/lander/interface/18598") return true;
+      const pathname = parsed.pathname.replace(/\/+$/, "");
+      if (pathname === "/compass_api/graphic/lander/interface/18598") return true;
+      if (pathname === "/compass_api/shop/common/market/entity_by_ref") return true;
       return /\/(?:compass_)?api\//i.test(parsed.pathname)
         && /rank|board(?:_list)?|flow_more/i.test(parsed.pathname);
     } catch (_err) {
@@ -274,6 +294,24 @@
     }
   }
 
+  function isProductRankRoute() {
+    try {
+      const parsed = new URL(String(window.location.href || ""), "https://compass.jinritemai.com/");
+      return parsed.pathname.replace(/\/+$/, "") === "/shop/chance/rank-product";
+    } catch (_err) {
+      return false;
+    }
+  }
+
+  function isContentVideoRankRoute() {
+    try {
+      const parsed = new URL(String(window.location.href || ""), "https://compass.jinritemai.com/");
+      return parsed.pathname.replace(/\/+$/, "") === "/shop/chance/rank-video";
+    } catch (_err) {
+      return false;
+    }
+  }
+
   function refreshNetworkResources() {
     if (!performance || typeof performance.getEntriesByType !== "function") return;
 
@@ -315,6 +353,7 @@
       kind: record.kind,
       id: record.id,
       ids: record.ids || [],
+      videoRef: record.videoRef || "",
       title: record.title,
       targetUrl: record.targetUrl,
       candidateUrls: (record.candidateUrls || []).slice(0, 5),
@@ -364,6 +403,7 @@
     return {
       index: record.index,
       id: record.id,
+      videoRef: record.videoRef || "",
       title: record.title || "",
       authorName: record.authorName || "",
       publishTime: record.publishTime || "",
@@ -528,6 +568,112 @@
     return context.records;
   }
 
+  function isValidVideoRef(value) {
+    return Boolean(core.isVideoRef ? core.isVideoRef(value) : (typeof value === "string" && /^k\d+\.[A-Za-z0-9_-]{12,}$/.test(value.trim())));
+  }
+
+  function hydrateRecordFromResolvedRef(record) {
+    if (!record || record.targetUrl || !isValidVideoRef(record.videoRef)) return record;
+    const cachedId = state.resolvedVideoRefs.get(record.videoRef);
+    if (!cachedId) return record;
+    record.id = cachedId;
+    record.ids = Array.from(new Set((record.ids || []).concat(cachedId)));
+    record.targetUrl = "https://www.douyin.com/video/" + cachedId;
+    return record;
+  }
+
+  function cacheResolvedVideoRef(ref, videoId) {
+    const cleanRef = typeof ref === "string" ? ref.trim() : "";
+    const cleanId = typeof videoId === "string" ? videoId.trim() : "";
+    if (!isValidVideoRef(cleanRef) || !/^\d{12,24}$/.test(cleanId)) return "";
+    state.resolvedVideoRefs.set(cleanRef, cleanId);
+    while (state.resolvedVideoRefs.size > 500) {
+      state.resolvedVideoRefs.delete(state.resolvedVideoRefs.keys().next().value);
+    }
+    state.contexts.forEach(ctx => {
+      (ctx && ctx.records || []).forEach(record => {
+        if (record && record.videoRef === cleanRef) hydrateRecordFromResolvedRef(record);
+      });
+    });
+    state.competitorVideoContexts.forEach(ctx => {
+      (ctx && ctx.records || []).forEach(record => {
+        if (record && record.videoRef === cleanRef) hydrateRecordFromResolvedRef(record);
+      });
+    });
+    diagnostics.records = activeRecords().map(summariseRecord).slice(-100);
+    diagnostics.competitorVideoRecords = activeCompetitorVideoRecords().map(summariseCompetitorVideoRecord).slice(0, 100);
+    return cleanId;
+  }
+
+  function extractRefFromBodyFingerprint(fingerprint) {
+    const text = String(fingerprint || "").trim();
+    if (!text) return "";
+    try {
+      const parsed = JSON.parse(text);
+      if (parsed && typeof parsed.ref === "string" && isValidVideoRef(parsed.ref)) {
+        return parsed.ref.trim();
+      }
+    } catch (_err) {
+      const match = text.match(/"ref"\s*:\s*"(k\d+\.[A-Za-z0-9_-]{12,})"/);
+      if (match) return match[1];
+    }
+    return "";
+  }
+
+  function playUrlIdentity(url) {
+    const raw = String(url || "").trim();
+    if (!raw) return "";
+    try {
+      const parsed = new URL(raw, window.location.href);
+      const pathname = decodeURIComponent(parsed.pathname || "").replace(/\/+$/, "");
+      const tosMatch = pathname.match(/(\/video\/tos\/.+)$/i);
+      if (tosMatch) return tosMatch[1];
+      return parsed.origin + pathname;
+    } catch (_err) {
+      return raw.split("#")[0].split("?")[0].replace(/\/+$/, "");
+    }
+  }
+
+  function extractEntityByRefPlayUrl(payload) {
+    if (!payload || typeof payload !== "object") return "";
+    const video = (payload.entity && payload.entity.video)
+      || (payload.data && payload.data.entity && payload.data.entity.video)
+      || (payload.data && payload.data.video)
+      || null;
+    if (!video || typeof video !== "object") return "";
+    return typeof video.play_url === "string" ? video.play_url.trim() : "";
+  }
+
+  function cacheResolvedPlayUrl(playUrl, videoId, ref) {
+    const cleanId = typeof videoId === "string" ? videoId.trim() : "";
+    if (!/^\d{12,24}$/.test(cleanId)) return;
+    const key = playUrlIdentity(playUrl);
+    if (key) {
+      state.resolvedPlayUrls.set(key, cleanId);
+      while (state.resolvedPlayUrls.size > 500) {
+        state.resolvedPlayUrls.delete(state.resolvedPlayUrls.keys().next().value);
+      }
+    }
+    state.lastEntityByRefVideo = {
+      ref: typeof ref === "string" ? ref.trim() : "",
+      videoId: cleanId,
+      playUrlIdentity: key,
+      at: Date.now()
+    };
+  }
+
+  function extractEntityByRefVideoId(payload) {
+    if (!payload || typeof payload !== "object") return "";
+    const video = (payload.entity && payload.entity.video)
+      || (payload.data && payload.data.entity && payload.data.entity.video)
+      || (payload.data && payload.data.video)
+      || null;
+    if (!video || typeof video !== "object") return "";
+    const candidate = video.video_id || video.item_id || video.aweme_id || "";
+    const text = typeof candidate === "string" ? candidate.trim() : "";
+    return /^\d{12,24}$/.test(text) ? text : "";
+  }
+
   function replaceCompetitorVideoContextRecords(meta, records) {
     if (!meta || !meta.contextKey || !Array.isArray(records)) return;
     if (meta.generation !== state.latestCompetitorVideoRequestGeneration) return;
@@ -540,7 +686,10 @@
 
     const byTarget = new Map();
     records.forEach(record => {
-      if (record && record.targetUrl) byTarget.set(record.targetUrl, record);
+      if (!record) return;
+      hydrateRecordFromResolvedRef(record);
+      const key = record.targetUrl || (isValidVideoRef(record.videoRef) ? "video_ref:" + record.videoRef : "");
+      if (key) byTarget.set(key, record);
     });
     const deduped = Array.from(byTarget.values());
     state.competitorVideoContexts.set(meta.contextKey, {
@@ -613,9 +762,11 @@
     const deduped = new Map();
     records.forEach(record => {
       if (!record) return;
+      hydrateRecordFromResolvedRef(record);
       const productTargets = (record.products || []).map(product => product.targetUrl).filter(Boolean).sort();
-      const key = record.targetUrl || ["products", productTargets.join(","), record.title || ""].join("|");
-      if (record.targetUrl || productTargets.length > 0) deduped.set(key, record);
+      const refKey = isValidVideoRef(record.videoRef) ? "video_ref:" + record.videoRef : "";
+      const key = record.targetUrl || refKey || ["products", productTargets.join(","), record.title || ""].join("|");
+      if (record.targetUrl || refKey || productTargets.length > 0) deduped.set(key, record);
     });
     state.contexts.set(meta.contextKey, {
       generation: meta.generation,
@@ -640,6 +791,15 @@
       const url = (meta && meta.url) || meta || "";
       const stats = collectPayloadStats(payload);
       rememberPayloadStats(url, stats);
+      if (isEntityByRefUrl(url)) {
+        const ref = extractRefFromBodyFingerprint(meta && meta.bodyFingerprint);
+        const videoId = extractEntityByRefVideoId(payload);
+        const playUrl = extractEntityByRefPlayUrl(payload);
+        const cached = ref && videoId ? cacheResolvedVideoRef(ref, videoId) : "";
+        if (videoId) cacheResolvedPlayUrl(playUrl, videoId, ref);
+        rememberRequest(meta, cached || videoId ? 1 : 0, stats);
+        return;
+      }
       if (isBaiyingGraphicRankRequest(url)) {
         if (meta && meta.responseOnly) {
           rememberRequest(meta, 0, stats);
@@ -1046,6 +1206,104 @@
     diagnostics.lastOpenUrl = record.targetUrl;
     window.open(record.targetUrl, "_blank", "noopener,noreferrer");
     console.log("[竞品助手] 打开链接:", record.targetUrl);
+    return true;
+  }
+
+  function resolveVideoRefToUrl(videoRef) {
+    const cleanRef = typeof videoRef === "string" ? videoRef.trim() : "";
+    if (!isValidVideoRef(cleanRef)) return Promise.resolve("");
+    const cachedId = state.resolvedVideoRefs.get(cleanRef);
+    if (cachedId) return Promise.resolve("https://www.douyin.com/video/" + cachedId);
+
+    const existingPromise = state.pendingVideoRefResolves.get(cleanRef);
+    if (existingPromise) return existingPromise;
+
+    if (typeof window.fetch !== "function") return Promise.resolve("");
+
+    let fetchPromise;
+    try {
+      fetchPromise = window.fetch("/compass_api/shop/common/market/entity_by_ref", {
+        method: "POST",
+        credentials: "include",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ref: cleanRef, access_type: 1 })
+      });
+    } catch (err) {
+      console.warn("[竞品助手] entity_by_ref 发起失败:", String((err && err.message) || err));
+      return Promise.resolve("");
+    }
+
+    const promise = Promise.resolve(fetchPromise)
+      .then(res => {
+        if (!res || Number(res.status || 0) < 200 || Number(res.status || 0) >= 300) return "";
+        const reader = typeof res.text === "function"
+          ? res.text()
+          : (typeof res.clone === "function" ? res.clone().text() : "");
+        return Promise.resolve(reader);
+      })
+      .then(text => {
+        if (!text || typeof text !== "string") return "";
+        const lossless = text.replace(
+          /("(?:item|aweme|note|article|content|video)[_-]?id"\s*:\s*)(\d{12,24})(?=\s*[,}])/gi,
+          "$1\"$2\""
+        );
+        const payload = JSON.parse(lossless);
+        const videoId = extractEntityByRefVideoId(payload);
+        const playUrl = extractEntityByRefPlayUrl(payload);
+        if (!videoId) return "";
+        cacheResolvedVideoRef(cleanRef, videoId);
+        cacheResolvedPlayUrl(playUrl, videoId, cleanRef);
+        return "https://www.douyin.com/video/" + videoId;
+      })
+      .catch(err => {
+        console.warn("[竞品助手] entity_by_ref 解析异常:", String((err && err.message) || err));
+        return "";
+      })
+      .finally(() => {
+        state.pendingVideoRefResolves.delete(cleanRef);
+      });
+
+    state.pendingVideoRefResolves.set(cleanRef, promise);
+    return promise;
+  }
+
+  function openTargetOrResolveRef(record) {
+    if (!record) return false;
+    hydrateRecordFromResolvedRef(record);
+    if (record.targetUrl) return openTarget(record);
+    if (!isValidVideoRef(record.videoRef)) return false;
+
+    const pendingWindow = window.open("about:blank", "_blank");
+    if (pendingWindow) {
+      try {
+        pendingWindow.opener = null;
+      } catch (_err) {
+        // Ignore non-writable opener in test/sandboxed environments.
+      }
+    }
+
+    resolveVideoRefToUrl(record.videoRef).then(targetUrl => {
+      if (!targetUrl) {
+        if (pendingWindow && !pendingWindow.closed && typeof pendingWindow.close === "function") {
+          try { pendingWindow.close(); } catch (_err) {}
+        }
+        console.warn("[竞品助手] 未能从 video_ref 解析出有效视频 ID:", record.videoRef);
+        return;
+      }
+
+      hydrateRecordFromResolvedRef(record);
+      diagnostics.lastOpenUrl = targetUrl;
+      if (pendingWindow && !pendingWindow.closed && pendingWindow.location) {
+        if (typeof pendingWindow.location.replace === "function") {
+          pendingWindow.location.replace(targetUrl);
+        } else {
+          pendingWindow.location.href = targetUrl;
+        }
+      } else {
+        window.open(targetUrl, "_blank", "noopener,noreferrer");
+      }
+      console.log("[竞品助手] 解析 video_ref 打开链接:", targetUrl);
+    });
     return true;
   }
 
@@ -1522,7 +1780,20 @@
 
   function installTalentHoverHandler() {
     document.addEventListener("mouseover", event => {
-      if (!isTalentRankVideoPage() || !event || !event.target || !event.target.closest) return;
+      if (!event || !event.target || !event.target.closest) return;
+
+      const playerTitle = event.target.closest(".ecom-dorami-video-title,[class*='dorami-video-title']");
+      if (playerTitle && playerTitle.style) {
+        const playerContainer = playerTitle.closest(".ecom-dorami-video-container,[class*='dorami-video-container']");
+        if (playerContainer && playerContainer.querySelector && playerContainer.querySelector("video")) {
+          if (playerTitle.style.cursor !== "pointer") playerTitle.style.cursor = "pointer";
+          if (playerTitle.setAttribute && !playerTitle.getAttribute("title")) {
+            playerTitle.setAttribute("title", "点击跳转到抖音原视频");
+          }
+        }
+      }
+
+      if (!isTalentRankVideoPage()) return;
 
       const direct = event.target.closest("[class*='videoWrapper']");
       if (direct) {
@@ -1866,6 +2137,100 @@
     }
   }
 
+  function isProductRankVideoColumnClick(target) {
+    if (!isProductRankRoute() || !target || !target.closest) return false;
+    const cell = target.closest("td,[role='cell']");
+    if (cell) {
+      const table = cell.closest && cell.closest("table");
+      const headers = table && table.querySelectorAll ? Array.from(table.querySelectorAll("thead th")) : [];
+      const header = headers[Number(cell.cellIndex)];
+      if (header && /带货短视频/.test(elementSignalText(header))) return true;
+    }
+    // Also allow native preview playback inside "+N" popover video lists on rank-product
+    if (target.closest("[class*='cover-'],[class*='playIcon'],[class*='videoWrapper'],[class*='videoItem']")) {
+      return true;
+    }
+    return false;
+  }
+
+  function isContentVideoCoverPlayClick(target, record) {
+    if (!isContentVideoRankRoute() || !target || !target.closest) return false;
+    if (target.closest("[class*='title']")) return false;
+
+    const isImgTarget = String(target.tagName || "").toLowerCase() === "img";
+    const isCoverWrapper = Boolean(
+      target.closest("[class*='cover'],[class*='poster'],[class*='thumb'],[class*='playIcon'],[class*='videoWrapper']")
+    );
+    if (!isImgTarget && !isCoverWrapper) return false;
+
+    const cell = target.closest("td,[role='cell']") || rowContainerFromElement(target);
+    const hasPlayOverlay = Boolean(
+      cell && cell.querySelector && cell.querySelector("img[src*='play.png'],[class*='playIcon']")
+    );
+    const isVideoRefRecord = Boolean(record && record.kind === "video" && isValidVideoRef(record.videoRef));
+    return hasPlayOverlay || isVideoRefRecord;
+  }
+
+  function findFloatingPlayerTitleClick(target) {
+    if (!target || !target.closest) return null;
+    const container = target.closest(".ecom-dorami-video-container,[class*='dorami-video-container']");
+    if (!container) return null;
+
+    // Ignore clicks on close button / SVG icons / video player controls
+    if (target.closest("button,[role='button'],[class*='close'],[aria-label*='关闭'],svg,video,[class*='xgplayer']")) {
+      return null;
+    }
+
+    const titleEl = target.closest(".ecom-dorami-video-title,[class*='dorami-video-title'],.ecom-dorami-video-header,[class*='dorami-video-header']");
+    if (!titleEl) return null;
+
+    const titleText = String((titleEl.innerText || titleEl.textContent) || "").replace(/\s+/g, " ").trim();
+    const videoEl = container.querySelector ? container.querySelector("video") : null;
+    if (!videoEl) return null;
+    const videoSrc = videoEl.currentSrc || videoEl.src || "";
+    const streamKey = playUrlIdentity(videoSrc);
+
+    let videoId = streamKey ? (state.resolvedPlayUrls.get(streamKey) || "") : "";
+    let reason = videoId ? "floating_player_stream_id" : "";
+
+    if (!videoId && state.lastEntityByRefVideo
+      && (Date.now() - state.lastEntityByRefVideo.at) < 30 * 60 * 1000) {
+      if (!streamKey || !state.lastEntityByRefVideo.playUrlIdentity
+        || state.lastEntityByRefVideo.playUrlIdentity === streamKey) {
+        videoId = state.lastEntityByRefVideo.videoId;
+        reason = "floating_player_recent_ref_id";
+      }
+    }
+
+    if (!videoId) {
+      return {
+        claimed: true,
+        reason: "floating_player_id_unresolved",
+        record: null
+      };
+    }
+
+    return {
+      claimed: true,
+      reason,
+      record: {
+        kind: "video",
+        id: videoId,
+        ids: [videoId],
+        videoRef: (state.lastEntityByRefVideo && state.lastEntityByRefVideo.videoId === videoId)
+          ? state.lastEntityByRefVideo.ref
+          : "",
+        title: titleText,
+        targetUrl: "https://www.douyin.com/video/" + videoId,
+        candidateUrls: [],
+        targetDecision: { reason },
+        imageKeys: [],
+        products: [],
+        sourceUrl: "floating-video-player"
+      }
+    };
+  }
+
   function installClickHandler() {
     document.addEventListener(
       "click",
@@ -1873,6 +2238,25 @@
         refreshHooksBeforeInteraction();
 
         if (isPlainLeftClick(event)) {
+          const floatingPlayerMatch = findFloatingPlayerTitleClick(event.target);
+          if (floatingPlayerMatch && floatingPlayerMatch.claimed) {
+            diagnostics.lastFloatingPlayerMatch = {
+              reason: floatingPlayerMatch.reason,
+              record: floatingPlayerMatch.record ? summariseRecord(floatingPlayerMatch.record) : null
+            };
+            if (floatingPlayerMatch.record) {
+              event.preventDefault();
+              event.stopPropagation();
+              event.stopImmediatePropagation();
+              openTarget(floatingPlayerMatch.record);
+            }
+            return;
+          }
+
+          if (isProductRankVideoColumnClick(event.target)) {
+            return;
+          }
+
           const competitorVideoMatch = findCompetitorVideoClick(event.target);
           if (competitorVideoMatch && competitorVideoMatch.claimed) {
             diagnostics.lastClickSnapshot = competitorVideoMatch.snapshot;
@@ -1886,7 +2270,7 @@
               event.preventDefault();
               event.stopPropagation();
               event.stopImmediatePropagation();
-              openTarget(competitorVideoMatch.record);
+              openTargetOrResolveRef(competitorVideoMatch.record);
             }
             return;
           }
@@ -1954,6 +2338,10 @@
               record: null
             };
 
+        if (isContentVideoCoverPlayClick(event.target, record)) {
+          return;
+        }
+
         if (!record && openFromCopyIdControl(event, snapshot, clickToken)) {
           event.preventDefault();
           event.stopPropagation();
@@ -1975,7 +2363,7 @@
         event.stopImmediatePropagation();
 
         if (record) {
-          openTarget(record);
+          openTargetOrResolveRef(record);
         }
       },
       true

@@ -89,6 +89,8 @@
     "contentbaseinfo"
   ]);
   const COMPETITOR_VIDEO_ID_KEYS = ["videoid", "awemeid", "itemid", "contentid"];
+  const VIDEO_REF_KEYS = ["videoref", "itemref", "awemeref", "contentref"];
+  const VIDEO_REF_RE = /^k\d+\.[A-Za-z0-9_-]{12,}$/;
   const COMPETITOR_VIDEO_TITLE_KEYS = [
     "videotitle",
     "itemtitle",
@@ -103,6 +105,7 @@
   const COMPETITOR_VIDEO_SCOPE_KEYS = new Set([
     "videoinfo",
     "videobaseinfo",
+    "authorinfo",
     "iteminfo",
     "itembaseinfo",
     "awemeinfo",
@@ -587,22 +590,91 @@
     };
   }
 
+  function isVideoRef(value) {
+    return typeof value === "string" && VIDEO_REF_RE.test(value.trim());
+  }
+
+  function collectVideoRefs(item) {
+    const pairs = [];
+    collectKeyValues(item, pairs, 0);
+    const refs = [];
+
+    for (const key of VIDEO_REF_KEYS) {
+      pairs.forEach(pair => {
+        if (pair.key !== key || typeof pair.value !== "string") return;
+        const text = pair.value.trim();
+        if (isVideoRef(text)) refs.push(text);
+      });
+    }
+
+    return Array.from(new Set(refs));
+  }
+
+  function firstVideoRef(item) {
+    const refs = collectVideoRefs(item);
+    return refs.length === 1 ? refs[0] : "";
+  }
+
+  function firstDirectVideoRef(scopes) {
+    for (const key of VIDEO_REF_KEYS) {
+      for (const scope of scopes) {
+        const sourceKey = Object.keys(scope).find(candidate => normaliseKey(candidate) === key);
+        if (!sourceKey || typeof scope[sourceKey] !== "string") continue;
+        const value = scope[sourceKey].trim();
+        if (isVideoRef(value)) return value;
+      }
+    }
+    return "";
+  }
+
+  function recordIdentityKey(record) {
+    if (!record) return "";
+    if (record.targetUrl) return record.targetUrl;
+    if (record.videoRef && isVideoRef(record.videoRef)) return "video_ref:" + record.videoRef;
+    return "";
+  }
+
+  function isPureProductRecordItem(sourceUrl, item) {
+    if (!isObject(item) || Array.isArray(item)) return false;
+    const keys = Object.keys(item).map(normaliseKey);
+    const hasExplicitContentKey = keys.some(k => (
+      k === "videoid" || k === "awemeid" || k === "noteid" || k === "articleid"
+      || k === "itemid" || k === "contentid" || k === "videoref"
+      || k === "videoinfo" || k === "videobaseinfo" || k === "contentinfo" || k === "awemeinfo"
+    ));
+    if (hasExplicitContentKey) return false;
+
+    if (keys.includes("productdetailh5url") || keys.includes("leafcategoryid") || keys.includes("shoplist") || keys.includes("pricebin")) {
+      return true;
+    }
+    if (/\/product_rank\/(?:market_hot_sale|video_bring_good|live_bring_good|search_rank|card_rank)/i.test(String(sourceUrl || ""))) {
+      return true;
+    }
+    return false;
+  }
+
   function makeRecord(sourceUrl, item) {
     if (!hasDirectRecordSignal(item)) return null;
+    if (isPureProductRecordItem(sourceUrl, item)) return null;
+
+    const videoRefs = collectVideoRefs(item);
+    if (videoRefs.length > 1) return null;
 
     const candidateUrls = collectCandidateUrls(item);
     const inferredKind = guessKind(sourceUrl, item, "");
     const ids = collectIdsForKind(item, inferredKind);
     const id = ids[0] || "";
+    const videoRef = videoRefs.length === 1 ? videoRefs[0] : "";
     const explicitUrl = candidateUrls.find(url => Boolean(normalizeDouyinTargetUrl(url, id))) || "";
-    const kind = guessKind(sourceUrl, item, explicitUrl);
+    const kind = !id && videoRef ? "video" : guessKind(sourceUrl, item, explicitUrl);
     const target = chooseTarget(sourceUrl, item, kind, id, explicitUrl);
     const targetUrl = target.url;
     const title = firstTextForKeys(item, TITLE_KEYS);
     const imageKeys = collectImageKeys(item);
     const products = collectAssociatedProducts(item);
 
-    if (!targetUrl && (!title || products.length === 0)) return null;
+    if (!targetUrl && !videoRef && (!title || products.length === 0)) return null;
+    if (!targetUrl && videoRef && !title && imageKeys.length === 0) return null;
     if (targetUrl && !explicitUrl && !title) return null;
     if (targetUrl && !title && imageKeys.length === 0 && !explicitUrl) return null;
 
@@ -610,10 +682,11 @@
       kind,
       id,
       ids,
+      videoRef,
       title,
       targetUrl,
       candidateUrls,
-      targetDecision: target.decision,
+      targetDecision: !targetUrl && videoRef ? { reason: "video_ref_pending" } : target.decision,
       imageKeys,
       products,
       sourceUrl: sourceUrl || ""
@@ -642,7 +715,8 @@
 
     records.forEach(record => {
       const productTargets = (record.products || []).map(product => product.targetUrl).filter(Boolean).sort();
-      const key = record.targetUrl || ["products", productTargets.join(","), normalizeMatchText(record.title)].join("|");
+      const key = recordIdentityKey(record)
+        || ["products", productTargets.join(","), normalizeMatchText(record.title)].join("|");
       const current = byKey.get(key);
 
       if (!current || recordCompletenessScore(record) > recordCompletenessScore(current)) {
@@ -656,6 +730,7 @@
   function recordCompletenessScore(record) {
     let score = 0;
     if (record.id) score += 10;
+    if (record.videoRef) score += 15;
     if (record.title) score += Math.min(record.title.length, 20);
     if (record.imageKeys && record.imageKeys.length > 0) score += 20 + record.imageKeys.length;
     if (record.products && record.products.length > 0) score += 30 + record.products.length;
@@ -882,8 +957,10 @@
 
     const scopes = [];
     collectCompetitorVideoScopes(value, scopes, 0);
-    const id = firstDirectStringForKeys(scopes, COMPETITOR_VIDEO_ID_KEYS);
-    if (!/^\d{12,24}$/.test(id)) return null;
+    const rawId = firstDirectStringForKeys(scopes, COMPETITOR_VIDEO_ID_KEYS);
+    const id = /^\d{12,24}$/.test(rawId) ? rawId : "";
+    const videoRef = firstDirectVideoRef(scopes);
+    if (!id && !videoRef) return null;
 
     const title = firstDirectStringForKeys(scopes, COMPETITOR_VIDEO_TITLE_KEYS);
     const imageKeys = collectTalentVideoImageKeys(scopes);
@@ -892,13 +969,14 @@
     return {
       kind: "video",
       id,
-      ids: [id],
+      ids: id ? [id] : [],
+      videoRef,
       title,
       authorName: firstDirectStringForKeys(scopes, COMPETITOR_VIDEO_AUTHOR_KEYS),
       publishTime: firstDirectStringForKeys(scopes, COMPETITOR_VIDEO_PUBLISH_KEYS),
-      targetUrl: douyinVideoUrlFromId(id),
+      targetUrl: id ? douyinVideoUrlFromId(id) : "",
       candidateUrls: [],
-      targetDecision: { reason: "competitor_video_id" },
+      targetDecision: { reason: id ? "competitor_video_id" : "competitor_video_ref" },
       imageKeys,
       products: [],
       sourceUrl: String(sourceUrl || "")
@@ -932,9 +1010,11 @@
     collectCompetitorVideoRecords(sourceUrl, payload, candidates, 0);
     const byTarget = new Map();
     candidates.forEach(record => {
-      const current = byTarget.get(record.targetUrl);
+      const key = recordIdentityKey(record);
+      if (!key) return;
+      const current = byTarget.get(key);
       if (!current || competitorRecordScore(record) > competitorRecordScore(current)) {
-        byTarget.set(record.targetUrl, record);
+        byTarget.set(key, record);
       }
     });
     return Array.from(byTarget.values()).map((record, index) => Object.assign({ index }, record));
@@ -958,6 +1038,25 @@
     return result && result.record;
   }
 
+  function isSharedNonCoverImage(url) {
+    return /aweme-avatar|aweme-qrcode|\/play\.png/i.test(String(url || ""));
+  }
+
+  function primaryCoverIdentities(record) {
+    const productIds = new Set();
+    (record && record.products || []).forEach(product => {
+      (product && product.imageKeys || []).forEach(img => {
+        const id = mediaIdentity(img);
+        if (id) productIds.add(id);
+      });
+    });
+
+    return (record && record.imageKeys || [])
+      .filter(img => !isSharedNonCoverImage(img))
+      .map(mediaIdentity)
+      .filter(id => id && !productIds.has(id));
+  }
+
   function explainMatchForSnapshot(snapshot, records) {
     const directUrl = directUrlFromSnapshot(snapshot);
     if (directUrl) {
@@ -975,6 +1074,10 @@
     }
 
     const imageKeys = new Set((snapshot.imageUrls || []).map(normalizeImageUrl).filter(Boolean));
+    const imageIdentities = new Set((snapshot.imageUrls || []).map(mediaIdentity).filter(Boolean));
+    const coverSnapshotIdentities = new Set(
+      (snapshot.imageUrls || []).filter(u => !isSharedNonCoverImage(u)).map(mediaIdentity).filter(Boolean)
+    );
     const text = String(snapshot.text || "").replace(/\s+/g, " ");
     const snapshotIds = collectSnapshotIds(snapshot);
     const candidates = Array.isArray(records) ? records : [];
@@ -984,8 +1087,15 @@
     }));
     if (idMatch) return { reason: "id", record: idMatch };
 
+    const primaryCoverMatch = uniqueRecord(candidates.filter(record => (
+      primaryCoverIdentities(record).some(identity => coverSnapshotIdentities.has(identity))
+    )));
+    if (primaryCoverMatch) return { reason: "image", record: primaryCoverMatch };
+
     const imageMatch = uniqueRecord(candidates.filter(record => (
-      record.imageKeys && record.imageKeys.some(image => imageKeys.has(image))
+      record.imageKeys && record.imageKeys.some(image => (
+        imageKeys.has(image) || imageIdentities.has(mediaIdentity(image))
+      ))
     )));
     if (imageMatch) return { reason: "image", record: imageMatch };
 
@@ -1027,7 +1137,8 @@
   function uniqueRecord(records) {
     const byTarget = new Map();
     records.forEach(record => {
-      if (record && record.targetUrl) byTarget.set(record.targetUrl, record);
+      const key = recordIdentityKey(record);
+      if (key) byTarget.set(key, record);
     });
     return byTarget.size === 1 ? byTarget.values().next().value : null;
   }
@@ -1109,11 +1220,11 @@
   function explainCompetitorVideoMatchForSnapshot(coverUrl, snapshot, records) {
     const coverIdentity = mediaIdentity(coverUrl);
     const candidates = (Array.isArray(records) ? records : []).filter(record => {
-      const id = String((record && record.id) || "");
-      return record
-        && record.kind === "video"
-        && /^\d{12,24}$/.test(id)
-        && record.targetUrl === douyinVideoUrlFromId(id);
+      if (!record || record.kind !== "video") return false;
+      const id = String(record.id || "");
+      const hasDirectId = /^\d{12,24}$/.test(id) && record.targetUrl === douyinVideoUrlFromId(id);
+      const hasRef = isVideoRef(record.videoRef);
+      return hasDirectId || hasRef;
     });
     if (!coverIdentity) return { reason: "competitor_video_cover_missing", record: null };
 
@@ -1307,6 +1418,7 @@
 
   return {
     normalizeImageUrl,
+    isVideoRef,
     extractRecordsFromResponse,
     extractBaiyingGraphicRecordsFromResponse,
     extractTalentVideoRowsFromResponse,

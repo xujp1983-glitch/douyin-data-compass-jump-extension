@@ -44,12 +44,12 @@ while IFS= read -r file; do
   [[ -n "$file" ]] && expected_entries+=("$file")
 done < <(printf '%s\n' "${expected_files[@]}" | sed "s#^#$PACKAGE_ROOT/#" | sort)
 
-if printf '%s\n' "${archive_files[@]}" | rg -q '(^/|(^|/)\.\.?(/|$))'; then
+if printf '%s\n' "${archive_files[@]}" | grep -Eq '(^/|(^|/)\.\.?(/|$))'; then
   echo "archive contains an unsafe path" >&2
   exit 1
 fi
 
-if zipinfo -l "$ARCHIVE" | awk 'NR > 3 { print substr($1, 1, 1) }' | rg -q '^l$'; then
+if zipinfo -l "$ARCHIVE" | awk 'NR > 3 { print substr($1, 1, 1) }' | grep -Eq '^l$'; then
   echo "archive contains a symbolic link" >&2
   exit 1
 fi
