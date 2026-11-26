@@ -472,12 +472,33 @@ function makeRow(copyElement, image) {
   return row;
 }
 
+function createStorageMock(initial = {}) {
+  const store = new Map(Object.entries(initial));
+  return {
+    getItem(key) {
+      return store.has(key) ? store.get(key) : null;
+    },
+    setItem(key, value) {
+      store.set(String(key), String(value));
+    },
+    removeItem(key) {
+      store.delete(String(key));
+    },
+    clear() {
+      store.clear();
+    },
+    _store: store
+  };
+}
+
 function createHarness(options = {}) {
   const listeners = {};
+  const windowListeners = {};
   const requests = [];
   const pendingWindows = [];
   const clipboardWrites = [];
   let clipboard = "old clipboard";
+  const storage = options.localStorage || createStorageMock();
   class ResponseMock {
     constructor(url, payload, rawText) {
       this.url = url;
@@ -542,6 +563,10 @@ function createHarness(options = {}) {
   };
   const window = {
     location: { href: pageHref },
+    localStorage: storage,
+    addEventListener(name, handler) {
+      (windowListeners[name] || (windowListeners[name] = [])).push(handler);
+    },
     fetch(url) {
       const request = deferred();
       request.url = url;
@@ -590,6 +615,10 @@ function createHarness(options = {}) {
 
   return {
     context,
+    storage,
+    emitWindow(name, event = {}) {
+      (windowListeners[name] || []).forEach(handler => handler(event));
+    },
     dispatch(name, target, eventOptions = {}) {
       const event = Object.assign({
         target,
@@ -2316,6 +2345,228 @@ tests.push((async () => {
   const graphicEvent = harness.click(graphicTitleEl);
   assert.equal(graphicEvent.defaultPrevented, false, "non-video dorami preview must not jump to a previous video");
   assert.equal(harness.pendingWindows.length, 1);
+})());
+
+tests.push((async () => {
+  // Persistent local cache: survives full page refresh for same video_ref, rotated video_ref (cover+title), and play_url without storing signed query params
+  const sharedStorage = createStorageMock();
+  const originalRef = "k1.PersistOriginRef1234567890ab";
+  const rotatedRef = "k1.PersistRotatedRef9876543210z";
+  const coverBase = "https://p9-compass-sign.byteimg.com/tos-cn-p-0015/persist-cover-01~tplv-origin.image";
+
+  // Session 1: resolve once via entity_by_ref
+  const h1 = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-product/detail?product_id=3853389940381581404",
+    localStorage: sharedStorage
+  });
+  const req1 = h1.context.window.fetch(
+    "/compass_api/shop/product/compete_product_detail/flow_source/flow_more?product_id=3853389940381581404"
+  );
+  h1.requests[0].resolve(response({
+    data: [{
+      base_info: {
+        video_base_info: {
+          author_info: { author_nick_name: "持久化达人" },
+          video_id: "",
+          video_image: coverBase + "?x-signature=secret_sig_1&x-expires=1799999999",
+          video_ref: originalRef,
+          video_title: "跨刷新缓存验证视频"
+        }
+      }
+    }]
+  }));
+  await req1;
+  await flush();
+
+  const row1 = makeCompetitorVideoTableRow({
+    title: "跨刷新缓存验证视频",
+    coverUrl: "https://p3-compass-sign.byteimg.com/tos-cn-p-0015/persist-cover-01~tplv-r3822kbksp-image.image?x-signature=dom_sig"
+  });
+  h1.click(row1.titleTarget);
+  assert.equal(h1.requests.length, 2, "first session click must call entity_by_ref once");
+  h1.requests[1].resolve(response({
+    st: 0,
+    remaining_cnt: 199,
+    entity: {
+      cell_type: 52,
+      video: {
+        video_id: "7699999911111122222",
+        play_url: "https://v11-cold.douyinvod.com/a/b/video/tos/cn/tos-cn-ve-15/persistStream1/?a=1128&x-signature=signed_token"
+      }
+    }
+  }));
+  await flush();
+  await flush();
+
+  const persistedRaw = sharedStorage.getItem("__doudian_jump_video_cache_v1");
+  assert.ok(persistedRaw, "resolved video must be persisted to localStorage");
+  assert.equal(/x-signature|signed_token|x-expires/i.test(persistedRaw), false, "persisted cache must never store signed query parameters");
+
+  // Session 2: fresh harness (simulates browser refresh) with SAME video_ref -> 0 entity_by_ref calls
+  const h2 = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-product/detail?product_id=3853389940381581404",
+    localStorage: sharedStorage
+  });
+  const req2 = h2.context.window.fetch(
+    "/compass_api/shop/product/compete_product_detail/flow_source/flow_more?product_id=3853389940381581404"
+  );
+  h2.requests[0].resolve(response({
+    data: [{
+      base_info: {
+        video_base_info: {
+          author_info: { author_nick_name: "持久化达人" },
+          video_id: "",
+          video_image: coverBase + "?x-signature=secret_sig_2",
+          video_ref: originalRef,
+          video_title: "跨刷新缓存验证视频"
+        }
+      }
+    }]
+  }));
+  await req2;
+  await flush();
+
+  const row2 = makeCompetitorVideoTableRow({
+    title: "跨刷新缓存验证视频",
+    coverUrl: "https://p6-compass-sign.byteimg.com/tos-cn-p-0015/persist-cover-01~tplv-r3822kbksp-image.image?x-signature=dom_sig_2"
+  });
+  h2.click(row2.titleTarget);
+  assert.equal(h2.requests.length, 1, "after page refresh, clicking cached video_ref must trigger 0 entity_by_ref calls");
+  assert.equal(h2.pendingWindows.length, 1);
+  assert.equal(h2.pendingWindows[0].url, "https://www.douyin.com/video/7699999911111122222");
+  assert.equal(h2.context.window.__doudianJumpAssistant.getState().cacheHitOpens, 1);
+
+  // Session 3: fresh harness with ROTATED video_ref -> falls back to persisted cover+title media fingerprint -> 0 entity_by_ref calls
+  const h3 = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-product/detail?product_id=3853389940381581404",
+    localStorage: sharedStorage
+  });
+  const req3 = h3.context.window.fetch(
+    "/compass_api/shop/product/compete_product_detail/flow_source/flow_more?product_id=3853389940381581404"
+  );
+  h3.requests[0].resolve(response({
+    data: [{
+      base_info: {
+        video_base_info: {
+          author_info: { author_nick_name: "持久化达人" },
+          video_id: "",
+          video_image: coverBase + "?x-signature=secret_sig_3",
+          video_ref: rotatedRef,
+          video_title: "跨刷新缓存验证视频"
+        }
+      }
+    }]
+  }));
+  await req3;
+  await flush();
+
+  const row3 = makeCompetitorVideoTableRow({
+    title: "跨刷新缓存验证视频",
+    coverUrl: "https://p9-compass-sign.byteimg.com/tos-cn-p-0015/persist-cover-01~tplv-r3822kbksp-image.image"
+  });
+  h3.click(row3.titleTarget);
+  assert.equal(h3.requests.length, 1, "rotated video_ref with identical cover+title must hit persisted media cache with 0 entity_by_ref calls");
+  assert.equal(h3.pendingWindows.length, 1);
+  assert.equal(h3.pendingWindows[0].url, "https://www.douyin.com/video/7699999911111122222");
+
+  // Also verify persisted play_url works for floating player title after refresh without needing fresh entity_by_ref
+  const videoEl = makeElement("", {
+    tagName: "VIDEO",
+    currentSrc: "https://v26-chd.douyinvod.com/c/d/video/tos/cn/tos-cn-ve-15/persistStream1/?a=1128&sig=fresh"
+  });
+  const container = makeElement("");
+  container.querySelector = s => s === "video" ? videoEl : null;
+  const titleEl = makeElement("跨刷新缓存验证视频");
+  titleEl.closest = s => {
+    if (s.includes("dorami-video-container")) return container;
+    if (s.includes("dorami-video-title") || s.includes("dorami-video-header")) return titleEl;
+    return null;
+  };
+  h3.click(titleEl);
+  assert.equal(h3.pendingWindows.length, 2);
+  assert.equal(h3.pendingWindows[1].url, "https://www.douyin.com/video/7699999911111122222");
+})());
+
+tests.push((async () => {
+  // Cross-tab storage sync + expired/corrupt cache resilience + QuotaExceededError fallback
+  const sharedStorage = createStorageMock();
+  const ref = "k1.CrossTabSyncRef1234567890xy";
+
+  // Seed corrupt JSON first -> harness must boot cleanly without throwing
+  sharedStorage.setItem("__doudian_jump_video_cache_v1", "{bad-json");
+  const tabB = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-product/detail?product_id=3853389940381581404",
+    localStorage: sharedStorage
+  });
+  const reqB = tabB.context.window.fetch(
+    "/compass_api/shop/product/compete_product_detail/flow_source/flow_more?product_id=3853389940381581404"
+  );
+  tabB.requests[0].resolve(response({
+    data: [{
+      base_info: {
+        video_base_info: {
+          author_info: { author_nick_name: "跨页签达人" },
+          video_id: "",
+          video_image: "https://p9-compass-sign.byteimg.com/tos-cn-p-0015/crosstab-cover~tplv-origin.image",
+          video_ref: ref,
+          video_title: "跨标签同步视频"
+        }
+      }
+    }]
+  }));
+  await reqB;
+  await flush();
+
+  // Simulate Tab A writing a fresh entry + one expired entry (> 30 days) into sharedStorage
+  const expiredAt = Date.now() - (40 * 24 * 60 * 60 * 1000);
+  sharedStorage.setItem("__doudian_jump_video_cache_v1", JSON.stringify({
+    version: 1,
+    refs: [
+      ["k1.ExpiredOldRef1234567890abcd", "7111111111111111111", expiredAt],
+      [ref, "7688888822222233333", Date.now()]
+    ],
+    playUrls: [],
+    mediaKeys: []
+  }));
+  tabB.emitWindow("storage", { key: "__doudian_jump_video_cache_v1" });
+
+  const stateB = tabB.context.window.__doudianJumpAssistant.getState();
+  assert.equal(stateB.resolvedVideoRefCount, 1, "expired entries must be ignored while fresh cross-tab entries load");
+
+  const rowB = makeCompetitorVideoTableRow({
+    title: "跨标签同步视频",
+    coverUrl: "https://p3-compass-sign.byteimg.com/tos-cn-p-0015/crosstab-cover~tplv-r3822kbksp-image.image"
+  });
+  tabB.click(rowB.titleTarget);
+  assert.equal(tabB.requests.length, 1, "cross-tab synced entry must open with 0 entity_by_ref calls");
+  assert.equal(tabB.pendingWindows.length, 1);
+  assert.equal(tabB.pendingWindows[0].url, "https://www.douyin.com/video/7688888822222233333");
+
+  // QuotaExceededError on first write must trim/retry or fail gracefully without breaking jumps
+  let writes = 0;
+  const flakyStorage = {
+    getItem: () => null,
+    setItem() {
+      writes += 1;
+      throw new Error("QuotaExceededError");
+    }
+  };
+  const hQuota = createHarness({
+    href: "https://compass.jinritemai.com/shop/chance/rank-product",
+    localStorage: flakyStorage
+  });
+  const xhr = new hQuota.context.window.XMLHttpRequest();
+  xhr.open("POST", "/compass_api/shop/common/market/entity_by_ref");
+  xhr.responseText = JSON.stringify({
+    st: 0,
+    entity: { cell_type: 52, video: { play_url: "https://v11.douyinvod.com/video/tos/cn/q1/", video_id: "7677777733333344444" } }
+  });
+  xhr.response = xhr.responseText;
+  xhr.headers = { "content-type": "application/json" };
+  xhr.send(JSON.stringify({ ref: "k1.QuotaFallbackRef1234567890", access_type: 1 }));
+  xhr.emit("loadend");
+  assert.equal(hQuota.context.window.__doudianJumpAssistant.getState().resolvedVideoRefCount, 1, "storage quota failure must not break in-memory caching");
+  assert.ok(writes >= 2, "persistVideoCache should attempt a trimmed retry on QuotaExceededError");
 })());
 
 Promise.all(tests).then(() => {

@@ -35,18 +35,32 @@
     installingHooks: false,
     resolvedVideoRefs: new Map(),
     resolvedPlayUrls: new Map(),
+    resolvedMediaKeys: new Map(),
+    cacheUpdatedAt: {
+      refs: new Map(),
+      playUrls: new Map(),
+      mediaKeys: new Map()
+    },
+    persistedCacheLoaded: false,
+    cacheHydratedCount: 0,
+    cacheHitOpens: 0,
     lastEntityByRefVideo: null,
     pendingVideoRefResolves: new Map(),
     maxContexts: 12
   };
   const MAX_RESPONSE_BYTES = 1500000;
+  const CACHE_STORAGE_KEY = "__doudian_jump_video_cache_v1";
+  const CACHE_VERSION = 1;
+  const CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
+  const MAX_PERSISTED_ENTRIES = 2000;
+  const CACHE_REFRESH_WINDOW_MS = 60 * 60 * 1000;
   const responseRequestMeta = new WeakMap();
   const internalResponseReads = new WeakSet();
   const guardedProperties = new WeakMap();
   const xhrRequestMeta = new WeakMap();
 
   const diagnostics = {
-    version: "0.0.17",
+    version: "0.0.18",
     capturedRequests: [],
     parsedRecordCount: 0,
     records: [],
@@ -109,6 +123,10 @@
         recentBusinessRequests: this.recentBusinessRequests.slice(),
         resolvedVideoRefCount: state.resolvedVideoRefs.size,
         resolvedPlayUrlCount: state.resolvedPlayUrls.size,
+        resolvedMediaKeyCount: state.resolvedMediaKeys.size,
+        persistedCacheLoaded: state.persistedCacheLoaded,
+        cacheHydratedCount: state.cacheHydratedCount,
+        cacheHitOpens: state.cacheHitOpens,
         hookHealth: Object.assign({}, this.hookHealth)
       };
     }
@@ -572,13 +590,222 @@
     return Boolean(core.isVideoRef ? core.isVideoRef(value) : (typeof value === "string" && /^k\d+\.[A-Za-z0-9_-]{12,}$/.test(value.trim())));
   }
 
+  function safeLocalStorage() {
+    try {
+      const storage = window.localStorage;
+      if (!storage || typeof storage.getItem !== "function" || typeof storage.setItem !== "function") {
+        return null;
+      }
+      return storage;
+    } catch (_err) {
+      return null;
+    }
+  }
+
+  function trimCacheMap(map, tsMap, maxEntries) {
+    while (map.size > maxEntries) {
+      const oldestKey = map.keys().next().value;
+      map.delete(oldestKey);
+      if (tsMap) tsMap.delete(oldestKey);
+    }
+  }
+
+  function normalizeMediaTitle(value) {
+    return String(value || "")
+      .replace(/\s+/g, "")
+      .replace(/[.。…]+/g, "")
+      .toLowerCase();
+  }
+
+  function isSharedNonCoverUrl(url) {
+    return /aweme-avatar|aweme-qrcode|\/play\.png/i.test(String(url || ""));
+  }
+
+  function recordMediaFingerprints(record) {
+    if (!record || record.kind !== "video") return [];
+    const titleKey = normalizeMediaTitle(record.title);
+    if (titleKey.length < 4) return [];
+
+    const productIds = new Set();
+    (record.products || []).forEach(product => {
+      (product && product.imageKeys || []).forEach(img => {
+        const id = imageIdentity(img);
+        if (id) productIds.add(id);
+      });
+    });
+
+    const covers = Array.from(new Set(
+      (record.imageKeys || [])
+        .filter(img => !isSharedNonCoverUrl(img))
+        .map(imageIdentity)
+        .filter(id => id && !productIds.has(id))
+    ));
+    return covers.map(cover => cover + "|" + titleKey);
+  }
+
+  function setCacheEntry(map, tsMap, key, videoId, now) {
+    if (!key || !/^\d{12,24}$/.test(videoId)) return false;
+    const prevId = map.get(key);
+    const prevAt = tsMap.get(key) || 0;
+    if (prevId === videoId && (now - prevAt) < CACHE_REFRESH_WINDOW_MS) {
+      return false;
+    }
+    if (map.has(key)) map.delete(key);
+    map.set(key, videoId);
+    tsMap.set(key, now);
+    trimCacheMap(map, tsMap, MAX_PERSISTED_ENTRIES);
+    return true;
+  }
+
+  function serializeCacheMap(map, tsMap, limit, now) {
+    const entries = [];
+    map.forEach((videoId, key) => {
+      const at = tsMap.get(key) || now;
+      if ((now - at) <= CACHE_TTL_MS && /^\d{12,24}$/.test(videoId)) {
+        entries.push([key, videoId, at]);
+      }
+    });
+    if (entries.length > limit) {
+      return entries.slice(entries.length - limit);
+    }
+    return entries;
+  }
+
+  function persistVideoCache() {
+    const storage = safeLocalStorage();
+    if (!storage) return false;
+    const now = Date.now();
+    const writePayload = limit => {
+      const payload = JSON.stringify({
+        version: CACHE_VERSION,
+        refs: serializeCacheMap(state.resolvedVideoRefs, state.cacheUpdatedAt.refs, limit, now),
+        playUrls: serializeCacheMap(state.resolvedPlayUrls, state.cacheUpdatedAt.playUrls, limit, now),
+        mediaKeys: serializeCacheMap(state.resolvedMediaKeys, state.cacheUpdatedAt.mediaKeys, limit, now)
+      });
+      storage.setItem(CACHE_STORAGE_KEY, payload);
+    };
+
+    try {
+      writePayload(MAX_PERSISTED_ENTRIES);
+      return true;
+    } catch (_err) {
+      try {
+        const reducedLimit = Math.max(50, Math.floor(MAX_PERSISTED_ENTRIES / 2));
+        trimCacheMap(state.resolvedVideoRefs, state.cacheUpdatedAt.refs, reducedLimit);
+        trimCacheMap(state.resolvedPlayUrls, state.cacheUpdatedAt.playUrls, reducedLimit);
+        trimCacheMap(state.resolvedMediaKeys, state.cacheUpdatedAt.mediaKeys, reducedLimit);
+        writePayload(reducedLimit);
+        return true;
+      } catch (_retryErr) {
+        return false;
+      }
+    }
+  }
+
+  function loadPersistedVideoCache() {
+    const storage = safeLocalStorage();
+    if (!storage) return false;
+    state.persistedCacheLoaded = true;
+    let raw = "";
+    try {
+      raw = storage.getItem(CACHE_STORAGE_KEY) || "";
+    } catch (_err) {
+      return false;
+    }
+    if (!raw || typeof raw !== "string") return true;
+
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch (_err) {
+      return false;
+    }
+    if (!parsed || typeof parsed !== "object" || parsed.version !== CACHE_VERSION) return false;
+
+    const now = Date.now();
+    const loadEntries = (list, map, tsMap, validator) => {
+      if (!Array.isArray(list)) return;
+      list.forEach(entry => {
+        if (!Array.isArray(entry) || entry.length < 2) return;
+        const key = typeof entry[0] === "string" ? entry[0].trim() : "";
+        const videoId = typeof entry[1] === "string" ? entry[1].trim() : "";
+        const at = Number(entry[2]) || now;
+        if (!key || !/^\d{12,24}$/.test(videoId)) return;
+        if ((now - at) > CACHE_TTL_MS) return;
+        if (validator && !validator(key)) return;
+        const existingAt = tsMap.get(key) || 0;
+        if (existingAt > at) return;
+        if (map.has(key)) map.delete(key);
+        map.set(key, videoId);
+        tsMap.set(key, at);
+      });
+      trimCacheMap(map, tsMap, MAX_PERSISTED_ENTRIES);
+    };
+
+    loadEntries(parsed.refs, state.resolvedVideoRefs, state.cacheUpdatedAt.refs, isValidVideoRef);
+    loadEntries(parsed.playUrls, state.resolvedPlayUrls, state.cacheUpdatedAt.playUrls, key => !/[?#]/.test(key));
+    loadEntries(parsed.mediaKeys, state.resolvedMediaKeys, state.cacheUpdatedAt.mediaKeys, key => key.includes("|") && !/[?#]/.test(key));
+    return true;
+  }
+
+  function hydrateAllActiveContexts() {
+    state.contexts.forEach(ctx => {
+      (ctx && ctx.records || []).forEach(record => hydrateRecordFromResolvedRef(record));
+    });
+    state.competitorVideoContexts.forEach(ctx => {
+      (ctx && ctx.records || []).forEach(record => hydrateRecordFromResolvedRef(record));
+    });
+    diagnostics.records = activeRecords().map(summariseRecord).slice(-100);
+    diagnostics.competitorVideoRecords = activeCompetitorVideoRecords().map(summariseCompetitorVideoRecord).slice(0, 100);
+  }
+
+  function installStorageSyncHandler() {
+    if (typeof window.addEventListener !== "function") return;
+    window.addEventListener("storage", event => {
+      if (!event || (event.key !== null && event.key !== CACHE_STORAGE_KEY)) return;
+      loadPersistedVideoCache();
+      hydrateAllActiveContexts();
+    });
+  }
+
   function hydrateRecordFromResolvedRef(record) {
-    if (!record || record.targetUrl || !isValidVideoRef(record.videoRef)) return record;
-    const cachedId = state.resolvedVideoRefs.get(record.videoRef);
+    if (!record || record.targetUrl) return record;
+    let cachedId = "";
+    let cacheReason = "";
+
+    if (isValidVideoRef(record.videoRef)) {
+      const refId = state.resolvedVideoRefs.get(record.videoRef);
+      if (refId) {
+        cachedId = refId;
+        cacheReason = "video_ref_cached";
+      }
+    }
+
+    if (!cachedId && record.kind === "video") {
+      const fingerprints = recordMediaFingerprints(record);
+      const matchedIds = new Set();
+      fingerprints.forEach(fp => {
+        const id = state.resolvedMediaKeys.get(fp);
+        if (id) matchedIds.add(id);
+      });
+      if (matchedIds.size === 1) {
+        cachedId = matchedIds.values().next().value;
+        cacheReason = "video_media_cached";
+      }
+    }
+
     if (!cachedId) return record;
     record.id = cachedId;
     record.ids = Array.from(new Set((record.ids || []).concat(cachedId)));
     record.targetUrl = "https://www.douyin.com/video/" + cachedId;
+    record.targetDecision = { reason: cacheReason };
+    state.cacheHydratedCount += 1;
+
+    if (cacheReason === "video_media_cached" && isValidVideoRef(record.videoRef)) {
+      if (setCacheEntry(state.resolvedVideoRefs, state.cacheUpdatedAt.refs, record.videoRef, cachedId, Date.now())) {
+        persistVideoCache();
+      }
+    }
     return record;
   }
 
@@ -586,20 +813,26 @@
     const cleanRef = typeof ref === "string" ? ref.trim() : "";
     const cleanId = typeof videoId === "string" ? videoId.trim() : "";
     if (!isValidVideoRef(cleanRef) || !/^\d{12,24}$/.test(cleanId)) return "";
-    state.resolvedVideoRefs.set(cleanRef, cleanId);
-    while (state.resolvedVideoRefs.size > 500) {
-      state.resolvedVideoRefs.delete(state.resolvedVideoRefs.keys().next().value);
-    }
-    state.contexts.forEach(ctx => {
-      (ctx && ctx.records || []).forEach(record => {
-        if (record && record.videoRef === cleanRef) hydrateRecordFromResolvedRef(record);
+    const now = Date.now();
+    let changed = setCacheEntry(state.resolvedVideoRefs, state.cacheUpdatedAt.refs, cleanRef, cleanId, now);
+
+    const recordMatchingRef = record => {
+      if (!record || record.videoRef !== cleanRef) return;
+      hydrateRecordFromResolvedRef(record);
+      recordMediaFingerprints(record).forEach(fp => {
+        if (setCacheEntry(state.resolvedMediaKeys, state.cacheUpdatedAt.mediaKeys, fp, cleanId, now)) {
+          changed = true;
+        }
       });
+    };
+
+    state.contexts.forEach(ctx => {
+      (ctx && ctx.records || []).forEach(recordMatchingRef);
     });
     state.competitorVideoContexts.forEach(ctx => {
-      (ctx && ctx.records || []).forEach(record => {
-        if (record && record.videoRef === cleanRef) hydrateRecordFromResolvedRef(record);
-      });
+      (ctx && ctx.records || []).forEach(recordMatchingRef);
     });
+    if (changed) persistVideoCache();
     diagnostics.records = activeRecords().map(summariseRecord).slice(-100);
     diagnostics.competitorVideoRecords = activeCompetitorVideoRecords().map(summariseCompetitorVideoRecord).slice(0, 100);
     return cleanId;
@@ -649,9 +882,8 @@
     if (!/^\d{12,24}$/.test(cleanId)) return;
     const key = playUrlIdentity(playUrl);
     if (key) {
-      state.resolvedPlayUrls.set(key, cleanId);
-      while (state.resolvedPlayUrls.size > 500) {
-        state.resolvedPlayUrls.delete(state.resolvedPlayUrls.keys().next().value);
+      if (setCacheEntry(state.resolvedPlayUrls, state.cacheUpdatedAt.playUrls, key, cleanId, Date.now())) {
+        persistVideoCache();
       }
     }
     state.lastEntityByRefVideo = {
@@ -1270,7 +1502,13 @@
   function openTargetOrResolveRef(record) {
     if (!record) return false;
     hydrateRecordFromResolvedRef(record);
-    if (record.targetUrl) return openTarget(record);
+    if (record.targetUrl) {
+      const reason = record.targetDecision && record.targetDecision.reason;
+      if (reason === "video_ref_cached" || reason === "video_media_cached") {
+        state.cacheHitOpens += 1;
+      }
+      return openTarget(record);
+    }
     if (!isValidVideoRef(record.videoRef)) return false;
 
     const pendingWindow = window.open("about:blank", "_blank");
@@ -2382,6 +2620,8 @@
     });
   }
 
+  loadPersistedVideoCache();
+  installStorageSyncHandler();
   installHookGuards();
   installHooks();
   installTalentHoverHandler();

@@ -2,6 +2,10 @@
 
 本文件记录公开版本的主要用户可见变化。
 
+## [0.0.18] - 2026-11-26
+
+- 新增已解析视频的本地持久化缓存（基于 `localStorage`，30 天过期、最多 2000 条、支持多标签页实时同步）：刷新页面或重新打开榜单后，已解析过的同一条视频可直接复用本地记录（支持 `video_ref`、主封面+标题指纹与悬浮窗 `play_url` 路径三类脱敏索引），避免重复消耗每日预览额度。
+
 ## [0.0.17] - 2026-11-26
 
 - 适配抖音电商罗盘 `video_ref` 新数据结构，支持按需调用 `entity_by_ref` 解析视频 ID 并进行内存缓存，恢复竞品详情“视频分析”与内容榜单“视频销量榜”跳转。
@@ -34,6 +38,7 @@
 
 - 首个归档发布版本。
 
+[0.0.18]: https://github.com/xujp1983-glitch/douyin-data-compass-jump-extension/releases/tag/v0.0.18
 [0.0.17]: https://github.com/xujp1983-glitch/douyin-data-compass-jump-extension/releases/tag/v0.0.17
 [0.0.16]: https://github.com/xujp1983-glitch/douyin-data-compass-jump-extension/releases/tag/v0.0.16
 [0.0.15]: https://github.com/xujp1983-glitch/douyin-data-compass-jump-extension/releases/tag/v0.0.15
